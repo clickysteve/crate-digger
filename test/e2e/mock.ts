@@ -30,6 +30,8 @@ export interface Item {
   /** never answers */
   stuck?: boolean;
   date?: string;
+  /** has a cover, plain blue */
+  cover?: boolean;
 }
 
 export const BY = 'https://creativecommons.org/licenses/by/4.0/';
@@ -57,10 +59,13 @@ export async function archives(page: Page, items: Item[], filters: Record<string
   await page.route('https://archive.org/advancedsearch.php**', (r) =>
     json(r, { response: { numFound: items.length, docs: items.map((i) => ({ identifier: i.id, title: i.title, creator: 'Test Hand', date: i.date ?? '1999', collection: ['tests'], downloads: 3, ...(i.licence ? { licenseurl: i.licence } : {}) })) } }),
   );
+  await page.route('https://iiif.archive.org/**', (r) =>
+    r.fulfill({ contentType: 'image/svg+xml', headers: CORS, body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800"><rect width="800" height="800" fill="#2050c0"/></svg>' }),
+  );
   await page.route('https://archive.org/metadata/*', (r) => {
     const i = items.find((x) => r.request().url().endsWith(`/${x.id}`))!;
     const data = mp3s.get(i.id);
-    return json(r, { metadata: {}, files: [data ? { name: 'side.mp3', length: String(i.long), size: String(data.length) } : { name: 'side.wav', length: '8', size: String(audio.length) }] });
+    return json(r, { metadata: {}, files: [...(i.cover ? [{ name: 'cover.jpg', format: 'JPEG', source: 'original', size: '900' }] : []), data ? { name: 'side.mp3', length: String(i.long), size: String(data.length) } : { name: 'side.wav', length: '8', size: String(audio.length) }] });
   });
   await page.route('https://archive.org/download/**', async (r) => {
     const i = items.find((x) => r.request().url().includes(`/${x.id}/`))!;

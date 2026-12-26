@@ -16,7 +16,6 @@
     "test:live": "LIVE=1 vitest run live"
   },
   "dependencies": {
-    "@fontsource/silkscreen": "^5.3.0",
     "@slopfactory/core": "github:clickysteve/slopfactory-core#cf464e0c534bdaed49891ac21373fbaa69d38c83",
     "onnxruntime-web": "^1.31.1"
   },

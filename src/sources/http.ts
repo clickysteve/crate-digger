@@ -37,6 +37,17 @@ export async function getJson<T>(who: string, url: string, signal?: AbortSignal,
   }
 }
 
+/** Wait for something shared with other callers, but stop waiting when this caller gives up. */
+export function orAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return new Promise((resolve, reject) => {
+    const stop = (): void => reject(signal.reason as Error);
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 export const one = (v: unknown): string => (Array.isArray(v) ? String(v[0] ?? '') : v === undefined || v === null ? '' : String(v));
 
 /** Archive descriptions are HTML. Keep the words only (parsed as inert text, never inserted). */

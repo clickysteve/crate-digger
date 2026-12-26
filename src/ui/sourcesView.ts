@@ -2,7 +2,7 @@ import type { Source } from '../model/types.ts';
 import { RIGHTS_HELP } from '../model/licence.ts';
 import { getToken, setToken } from '../sources/freesound.ts';
 import { stamp } from './bits.ts';
-import { h, link, toast, win } from './dom.ts';
+import { h, link, toast, page } from './dom.ts';
 import type { DigRecord, Rights } from '../model/types.ts';
 
 function tokenForm(): HTMLElement {
@@ -19,10 +19,11 @@ function tokenForm(): HTMLElement {
 export function sourcesView(sources: readonly Source[]) {
   const fake = (rights: Rights): DigRecord => ({ licence: { rights } }) as DigRecord;
   return {
-    el: win(
+    el: page(
       'Sources & rights',
       [
         h('p', {}, 'Your browser talks to each archive directly. Nothing you search for, play or cut passes through any server of ours.'),
+        h('p', {}, 'The picture on each record comes from its archive too: the cover or label kept with it, the archive’s drawing of the sound, or, for NASA and Commons, a photograph of the same subject from their own library or Wikipedia. Field recordings that say where they were made show the nearest photograph on Commons. Each links to its page, where its own credit and terms are. When there is no picture, a sleeve is drawn here.'),
         ...sources.map((s) =>
           h('article', { class: 'source' }, h('h3', {}, link(s.homepage, `${s.label} ↗`)), h('p', {}, s.blurb), h('p', { class: 'dim' }, s.access), h('p', { class: 'dim' }, `Crates: ${s.crates.map((c) => c.label).join(', ')}.`), s.id === 'freesound' ? tokenForm() : null),
         ),

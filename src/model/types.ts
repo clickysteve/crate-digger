@@ -40,6 +40,22 @@ export interface Track extends AudioFile {
   lossless?: AudioFile;
 }
 
+/** A picture to go with a recording, and where it came from. */
+export interface Art {
+  /** in order of preference; each must be readable across origins */
+  urls: string[];
+  /**
+   *   own       the archive keeps it with this recording: a cover, a label, a photograph
+   *   related   from the same archive or its sister site, about the same subject
+   *   spectrum  the archive's own picture of the sound
+   */
+  kind: 'own' | 'related' | 'spectrum';
+  /** plain words: what it is */
+  caption: string;
+  /** where it can be seen with its own credit */
+  page: string;
+}
+
 export interface DigRecord {
   /** `${source}:${id}` */
   uid: string;
@@ -121,4 +137,8 @@ export interface Source {
   dig(crate: Crate, filters: Filters, ctx: SourceContext): Promise<DigRecord[]>;
   /** find the playable files. Throws SourceError('unplayable') when there are none. */
   resolve(record: DigRecord, ctx: SourceContext): Promise<DigRecord>;
+  /** the best picture this archive can offer, or null */
+  art?(record: DigRecord, ctx: SourceContext): Promise<Art | null>;
+  /** a small picture that can be shown without asking first; it may turn out not to exist */
+  thumb?(record: DigRecord): string | undefined;
 }

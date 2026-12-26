@@ -3,6 +3,7 @@ import { cutFileName, sourceName } from './app/credits.ts';
 import { Digger } from './app/digger.ts';
 import { crateZip, cutToWav, download } from './app/exporter.ts';
 import { Library, type Cut } from './app/library.ts';
+import { picture, pictureNow, kindPalette, type Picture } from './app/artwork.ts';
 import { Station, type OpenOptions } from './app/station.ts';
 import { CATEGORIES } from './model/categories.ts';
 import { DEFAULT_FILTERS, LENGTHS } from './model/filters.ts';
@@ -13,7 +14,9 @@ import { haveModel } from './stems/splitter.ts';
 import type { Stem } from './stems/stems.ts';
 import { cratesView } from './ui/cratesView.ts';
 import { digView } from './ui/digView.ts';
-import { ask, h, select, toast } from './ui/dom.ts';
+import { ask, h, link, select, toast } from './ui/dom.ts';
+import { RecordView } from './ui/recordView.ts';
+import { sleeveUrl } from './ui/sleeve.ts';
 import { searchView } from './ui/searchView.ts';
 import { sourcesView } from './ui/sourcesView.ts';
 import { stationView } from './ui/stationView.ts';
@@ -83,6 +86,7 @@ function setFilters(f: Partial<Filters>): void {
 const dig = digView(filterBar(false), {
   dig: () => void doDig(),
   flip: (by) => void flip(by),
+  goto: (i) => i !== pos && void flip(i - pos),
   divider: (category) => {
     setFilters({ category });
     void doDig();
@@ -99,9 +103,7 @@ const sources = sourcesView(SOURCES);
 const deck = stationView(station, lib, { keepRecord, keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), split: () => void splitOrStop(), reopen });
 
 function drawDig(): void {
-  // sleeves you flipped back past are the next ones up
-  const upcoming = [...trail.slice(pos + 1).map((d) => d.record), ...digger.queue].slice(0, 5);
-  dig.update({ current: trail[pos]?.record ?? null, upcoming, filters, busy: digging, pos, count: trail.length });
+  dig.update({ trail: trail.map((d) => d.record), filters, busy: digging, pos });
 }
 
 async function put(r: DigRecord, o: OpenOptions): Promise<boolean> {
@@ -195,7 +197,9 @@ function remember(): void {
 
 function lookAhead(): void {
   const next = pos === trail.length - 1 ? digger.queue[0] : undefined;
-  if (next && !station.busy) station.prefetch(next, landingFor(next));
+  if (!next || station.busy) return;
+  station.prefetch(next, landingFor(next));
+  void picture(next);
 }
 
 async function flip(by: number): Promise<void> {
@@ -292,7 +296,7 @@ async function exportCrate(): Promise<void> {
 // ------------------------------------------------------------------ page
 
 const VIEWS = [
-  { id: 'dig', label: 'Dig', el: dig.el },
+  { id: 'dig', label: 'Record', el: h('div', { class: 'now' }, deck.el, dig.el) },
   { id: 'search', label: 'Search', el: search.el },
   { id: 'crates', label: 'My crates', el: crates.el },
   { id: 'sources', label: 'Sources', el: sources.el },
@@ -305,6 +309,7 @@ function show(id: ViewId): void {
     v.el.hidden = v.id !== id;
     tabs[i]!.setAttribute('aria-pressed', String(v.id === id));
   });
+  document.body.dataset.view = id;
   if (id === 'search') search.redraw();
   if (id === 'crates') crates.draw();
 }
@@ -312,10 +317,66 @@ function show(id: ViewId): void {
 const volume = h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.85', 'aria-label': 'Volume', oninput: () => (station.deck.volume = Number(volume.value) ** 2) });
 station.deck.volume = 0.85 ** 2;
 
+// ------------------------------------------------------------------ the picture and its colours
+
+const record = new RecordView(station, { look: () => lookAt(shown) });
+const credit = h('p', { class: 'picture-credit' });
+let shown: Picture | null = null;
+
+function lookAt(p: Picture | null): void {
+  if (!p?.art) return;
+  const d = h('dialog', { class: 'look', 'aria-label': p.art.caption }, h('img', { src: p.src, alt: p.art.caption }), h('p', {}, `${p.art.caption}. `, link(p.art.page, 'See it at its source ↗')), h('form', { method: 'dialog' }, h('button', {}, 'Close')));
+  d.addEventListener('click', (e) => e.target === d && d.close());
+  d.addEventListener('close', () => d.remove());
+  document.body.append(d);
+  d.showModal();
+}
+
+function print(p: Picture | null, inks = p?.palette): void {
+  shown = p;
+  record.show(p);
+  if (inks) for (const [k, v] of [['--accent', inks.accent], ['--paper', inks.paper]] as const) document.documentElement.style.setProperty(k, v);
+  credit.replaceChildren(...(p ? [p.art ? link(p.art.page, `${p.art.caption} ↗`) : h('span', {}, 'No picture in the archive, so this sleeve was drawn here')] : []));
+}
+
+async function dress(): Promise<void> {
+  const r = station.record;
+  if (!r) return;
+  const now = pictureNow(r);
+  if (now) return print(now);
+  // a new record waits on bare ink; the same one keeps its picture until a better one arrives
+  if (r.uid !== dressed) print(null, kindPalette(r));
+  dressed = r.uid;
+  const p = await picture(r);
+  if (station.record?.uid === r.uid && station.record.track === r.track) print(p);
+  drawDig();
+}
+let dressed = '';
+
+/** Before the first dig: a sleeve of our own. */
+async function blankSleeve(): Promise<void> {
+  const r = { uid: 'crate-digger:3', category: 'effects' as const };
+  const palette = kindPalette(r);
+  const image = new Image();
+  image.src = sleeveUrl(r, palette);
+  await image.decode();
+  if (station.record) return;
+  print({ image, width: 1000, height: 1000, palette, art: null, src: image.src });
+  credit.replaceChildren();
+}
+
+const onDeck = h('button', { class: 'on-deck', onclick: () => show('dig') });
+
 document.querySelector('#app')!.append(
-  h('header', { class: 'menubar' }, h('h1', {}, 'Crate Digger'), h('nav', {}, tabs), h('label', { class: 'volume' }, h('span', {}, 'Vol'), volume), h('a', { class: 'home', href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
-  h('main', {}, h('div', { class: 'left' }, VIEWS.map((v) => v.el)), deck.el),
-  h('footer', {}, h('span', {}, 'D dig'), h('span', {}, '← → flip'), h('span', {}, 'Space play / stop'), h('span', {}, 'C cut'), h('span', {}, 'L loop'), h('span', {}, 'X split stems'), h('span', {}, '1-9 passages'), h('span', {}, 'K keep'), h('span', {}, 'S keep cut'), h('span', {}, 'W download')),
+  h('div', { class: 'cover' }, record.el, credit, deck.status),
+  h(
+    'div',
+    { class: 'column' },
+    h('header', {}, h('h1', {}, 'Crate Digger'), h('nav', {}, tabs), h('label', { class: 'volume' }, h('span', {}, 'Vol'), volume)),
+    h('main', {}, VIEWS.map((v) => v.el)),
+    h('footer', {}, h('p', {}, 'Keys: D dig, ← → flip, Space play or stop, C cut, L loop, X split stems, 1-9 good bits, K keep record, S keep cut, W download'), h('a', { href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
+    h('div', { class: 'bar' }, onDeck, dig.button, deck.transport),
+  ),
 );
 
 digger.onqueue = () => {
@@ -327,8 +388,13 @@ lib.onchange = () => {
   deck.kept();
 };
 station.onchange = (what) => {
+  if (what !== 'progress') record.draw();
   deck.update(what);
+  if (what === 'cut' || what === 'record') record.recut();
   if (what === 'record') {
+    onDeck.textContent = station.record ? `On the deck: ${station.record.title}` : '';
+    if (station.loaded) record.landed();
+    void dress();
     if (!search.el.hidden) search.redraw();
     if (!crates.el.hidden) crates.draw();
   }
@@ -358,6 +424,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 show('dig');
+void blankSleeve();
 deck.update('record');
 drawDig();
 // have something waiting before the first press

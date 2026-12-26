@@ -5,8 +5,8 @@ import type { Station } from '../app/station.ts';
 import type { Library } from '../app/library.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
 import { categoryLabel } from '../model/categories.ts';
-import { stamp } from './bits.ts';
-import { h, link, toast, win } from './dom.ts';
+import { byline, stamp } from './bits.ts';
+import { h, link, toast } from './dom.ts';
 import { Waveform } from './waveform.ts';
 
 const KIND_LABEL: Record<PassageKind, string> = { rhythm: 'Rhythm', hit: 'Hit', texture: 'Texture', change: 'Change' };
@@ -27,7 +27,7 @@ const mb = (b?: number): string => (b ? `${(b / 1048576).toFixed(b < 1e7 ? 1 : 0
 
 export function stationView(st: Station, lib: Library, act: StationActions) {
   const wave = new Waveform(st);
-  const status = h('span', { class: 'note', role: 'status' });
+  const status = h('p', { class: 'status', role: 'status' });
   const card = h('div', { class: 'card' });
   const strip = h('div', { class: 'strip' });
   const chips = h('div', { class: 'chips' });
@@ -89,55 +89,46 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   const deckArea = h(
     'div',
     { class: 'deck' },
+    chips,
     strip,
-    h('div', { class: 'wavebar' }, chips, h('span', { class: 'wavetools' }, splitButton, h('span', { class: 'seg' }, h('button', { onclick: () => wave.zoom(0.5), 'aria-label': 'Zoom in' }, '+'), h('button', { onclick: () => wave.zoom(2), 'aria-label': 'Zoom out' }, '−'), h('button', { onclick: () => wave.toCut() }, 'Cut'), h('button', { onclick: () => wave.fit() }, 'All')))),
+    h('div', { class: 'wavebar' }, lcd, h('span', { class: 'wavetools' }, h('button', { onclick: () => wave.zoom(0.5), 'aria-label': 'Zoom in' }, '+'), h('button', { onclick: () => wave.zoom(2), 'aria-label': 'Zoom out' }, '−'), h('button', { onclick: () => wave.toCut() }, 'Cut'), h('button', { onclick: () => wave.fit() }, 'All'))),
     waves,
-    h('div', { class: 'edit' }, lcd, h('div', { class: 'edit-group' }, pitch.el, h('span', { class: 'seg' }, tape.el, keep.el)), h('div', { class: 'edit-group' }, fadeIn.el, fadeOut.el), h('div', { class: 'edit-group flags' }, norm.el, rev.el, loop.el)),
+    h('div', { class: 'edit' }, pitch.el, fadeIn.el, fadeOut.el),
+    h('div', { class: 'flags' }, splitButton, loop.el, rev.el, norm.el, tape.el, keep.el),
   );
-  const transport = h('div', { class: 'transport' }, h('div', { class: 'row' }, playRecord, playCut), h('div', { class: 'row files' }, keepRecord, keepCut, save));
-  const idle = h('div', { class: 'idle' }, h('p', { class: 'idle-big' }, 'Nothing on the deck'), h('p', {}, 'Press DIG and something will turn up. The needle drops on the part that sounds most interesting; everything after that is up to you.'));
-  const el = win('Listening station', [idle, card, deckArea, transport], { class: 'station', note: status, id: 'station' });
+  const transport = h('div', { class: 'transport' }, playCut, playRecord, save, keepCut);
+  const idle = h('div', { class: 'idle' }, h('p', { class: 'title' }, 'Something you have never heard'), h('p', {}, 'Real recordings from public archives, in no particular order. Press Dig and one will turn up, with the needle already on the part that sounds most interesting.'));
+  const el = h('section', { class: 'station', id: 'station', 'aria-label': 'On the deck' }, idle, card, deckArea);
 
   function drawCard(): void {
     const r = st.record;
     idle.hidden = !!r;
-    for (const x of [card, deckArea, transport]) x.hidden = !r;
+    for (const x of [card, deckArea]) x.hidden = !r;
     if (!r) return;
     const track = r.tracks?.[r.track];
-    const facts: [string, string | undefined][] = [
-      ['By', r.creator],
-      ['Date', r.date],
-      ['Place', r.place],
-      ['Crate', r.crate ?? categoryLabel(r.category)],
-      ['Length', r.duration ? clock(r.duration) : undefined],
-      ['Heard', r.plays === undefined ? undefined : r.plays === 0 ? 'never downloaded' : `${r.plays.toLocaleString('en-GB')} download${r.plays === 1 ? '' : 's'}`],
-    ];
-    card.style.setProperty('--cat', `var(--cat-${r.category})`);
+    const heard = r.plays === undefined ? '' : r.plays === 0 ? 'Never downloaded' : `Heard ${r.plays.toLocaleString('en-GB')} time${r.plays === 1 ? '' : 's'}`;
+    const facts = [sourceName(r), r.crate ?? categoryLabel(r.category), r.place, r.date && r.date.length > 4 ? r.date : '', r.duration ? clock(r.duration) : '', heard];
+    const n = r.title.length;
     card.replaceChildren(
-      h(
-        'div',
-        { class: 'card-main' },
-        h('h3', {}, r.title),
-        h('dl', {}, facts.filter(([, v]) => v).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v!)))),
-        r.description ? h('p', { class: 'desc', title: r.description }, r.description) : null,
-        h(
-          'div',
-          { class: 'row' },
-          link(r.pageUrl, `Open at ${sourceName(r)} ↗`, 'btn'),
-          r.tracks && r.tracks.length > 1
-            ? h('label', { class: 'field inline' }, h('span', {}, `Track (${r.tracks.length})`), h('select', { onchange: (e: Event) => act.reopen({ track: Number((e.target as HTMLSelectElement).value) }) }, r.tracks.map((t, i) => h('option', { value: String(i), selected: i === r.track }, `${i + 1}. ${t.name}${t.duration ? ` (${clock(t.duration)})` : ''}`))))
-            : null,
-          track?.lossless && st.loaded?.whole ? h('button', { class: 'toggle', 'aria-pressed': String(st.hifi), title: 'Swap the MP3 for the archive’s lossless copy', onclick: () => act.reopen({ hifi: !st.hifi }) }, `Lossless ${mb(track.lossless.bytes)}`.trim()) : null,
-        ),
-      ),
+      h('h3', { class: `title ${n > 90 ? 'tiny' : n > 48 ? 'small' : n > 26 ? 'mid' : ''}`, title: r.title }, r.title),
+      h('p', { class: 'by', hidden: byline(r) === sourceName(r) }, byline(r)),
+      h('p', { class: 'facts' }, facts.filter(Boolean).join('. '), '. ', link(r.pageUrl, `Open at ${sourceName(r)} ↗`)),
       h(
         'div',
         { class: 'card-rights' },
         stamp(r),
-        r.licence.url ? link(r.licence.url, r.licence.label, 'lic') : h('span', { class: 'lic' }, r.licence.label),
-        r.licence.conditions.length ? h('ul', {}, r.licence.conditions.map((c) => h('li', {}, c))) : h('p', {}, 'No conditions.'),
-        r.licence.note ? h('p', { class: 'dim' }, r.licence.note) : null,
-        h('button', { class: 'small', onclick: () => void navigator.clipboard.writeText(creditLine(r)).then(() => toast('Credit line copied.'), () => toast('The browser would not allow copying.', true)) }, 'Copy credit'),
+        h('span', {}, r.licence.url ? link(r.licence.url, r.licence.label, 'lic') : h('span', { class: 'lic' }, r.licence.label), r.licence.conditions.length ? `. ${r.licence.conditions.join('. ')}.` : '. No conditions.'),
+        h('button', { onclick: () => void navigator.clipboard.writeText(creditLine(r)).then(() => toast('Credit line copied.'), () => toast('The browser would not allow copying.', true)) }, 'Copy credit'),
+      ),
+      h(
+        'div',
+        { class: 'card-more' },
+        keepRecord,
+        r.tracks && r.tracks.length > 1
+          ? h('label', { class: 'field inline' }, h('span', {}, `Track (${r.tracks.length})`), h('select', { onchange: (e: Event) => act.reopen({ track: Number((e.target as HTMLSelectElement).value) }) }, r.tracks.map((t, i) => h('option', { value: String(i), selected: i === r.track }, `${i + 1}. ${t.name}${t.duration ? ` (${clock(t.duration)})` : ''}`))))
+          : null,
+        track?.lossless && st.loaded?.whole ? h('button', { class: 'toggle', 'aria-pressed': String(st.hifi), title: 'Swap the MP3 for the archive’s lossless copy', onclick: () => act.reopen({ hifi: !st.hifi }) }, `Lossless ${mb(track.lossless.bytes)}`.trim()) : null,
+        r.description || r.licence.note ? h('details', {}, h('summary', {}, 'Sleeve notes'), r.description ? h('p', {}, r.description) : null, r.licence.note ? h('p', { class: 'dim' }, r.licence.note) : null) : null,
       ),
     );
   }
@@ -171,12 +162,13 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
             title: `${KIND_LABEL[p.kind]}: ${p.label}, at ${clock(p.start + (st.loaded?.offset ?? 0))}`,
             onclick: () => {
               st.setCut({ start: p.start, end: p.end });
-              wave.reveal();
+              wave.toCut(0.35);
               void st.playCut();
             },
           },
           h('i', {}, String(i + 1)),
           h('span', {}, p.label),
+          h('small', {}, clock(p.start + (st.loaded?.offset ?? 0))),
         ),
       ),
     );
@@ -185,6 +177,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   function sync(): void {
     const ready = !!st.loaded && !st.busy;
     const locked = st.record?.licence.rights === 'audition';
+    transport.hidden = !st.record;
     for (const b of needsAudio) b.disabled = !ready;
     keepCut.disabled = save.disabled = !ready || locked;
     save.textContent = locked ? 'Audition only' : 'Download WAV';
@@ -212,18 +205,21 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
     lcd.textContent = ready ? `${seconds(st.cut.start)} → ${seconds(st.cut.end)}   ${seconds(cutLength(st.cut))}${bpm ? `   ${Math.round(st.cut.pitchMode === 'tape' ? bpm * 2 ** (st.cut.pitch / 12) : bpm)} BPM` : ''}` : '--';
     status.textContent = st.error ?? (st.busy ? (st.progress >= 1 ? 'Listening for the good bits…' : st.progress > 0 ? `Fetching ${Math.round(st.progress * 100)}%` : 'Reaching the archive…') : st.loaded ? `${st.loaded.format.toUpperCase()} · ${(st.loaded.audio.sampleRate / 1000).toFixed(1)} kHz ${st.loaded.audio.channels.length === 1 ? 'mono' : 'stereo'}` : '');
     el.classList.toggle('busy', st.busy);
-    el.classList.toggle('failed', !!st.error);
+    status.classList.toggle('failed', !!st.error);
   }
 
   return {
     el,
     wave,
+    status,
+    transport,
     update(what: string): void {
       if (what === 'record') {
         drawCard();
         drawStrip();
         drawChips();
         wave.fit();
+        if (st.loaded) wave.toCut(0.35);
       }
       if (what === 'cut' || (what === 'stems' && !st.splitting)) drawChips();
       sync();

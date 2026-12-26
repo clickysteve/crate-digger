@@ -42,9 +42,9 @@ export class Waveform {
     this.draw();
   }
 
-  toCut(): void {
+  toCut(around = 0.15): void {
     const { start, end } = this.st.cut;
-    const pad = Math.max(0.02, (end - start) * 0.15);
+    const pad = Math.max(0.02, (end - start) * around);
     this.look(start - pad, end + pad);
   }
 
@@ -156,8 +156,7 @@ export class Waveform {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const css = getComputedStyle(this.el);
     const col = (v: string): string => css.getPropertyValue(v).trim();
-    g.fillStyle = col('--well');
-    g.fillRect(0, 0, w, H);
+    g.clearRect(0, 0, w, H);
     const st = this.st;
     if (!st.loaded) return;
 
@@ -165,8 +164,6 @@ export class Waveform {
     if (st.stems) this.paintLanes(g, col, w, H, sa, sb);
     else this.paintWhole(g, col, w, H, sa, sb);
 
-    g.fillStyle = col('--paper-sunk');
-    g.fillRect(0, 0, w, LANE);
     g.fillStyle = col('--ink');
     g.fillRect(0, LANE - 1, w, 1);
     for (const p of st.passages) {
@@ -176,19 +173,13 @@ export class Waveform {
       g.fillRect(x0, 3, Math.max(4, x1 - x0), LANE - 7);
     }
 
-    g.fillStyle = col('--activity');
+    g.fillStyle = col('--accent');
     for (const x of [sa, sb]) g.fillRect(Math.round(x) - 1, LANE, 2, H - LANE);
     g.fillRect(sa - 1, LANE, 7, 7);
     g.fillRect(sb - 6, H - 7, 7, 7);
 
-    const { deck } = st;
-    if (deck.playing) {
-      const pos = deck.position();
-      const len = st.cut.end - st.cut.start;
-      // the cut's own clock runs at the pitched speed, and backwards when reversed
-      const speed = st.cut.pitchMode === 'tape' ? 2 ** (st.cut.pitch / 12) : 1;
-      const through = Math.min(len, pos * speed);
-      const t = deck.playing.what === 'recording' ? pos : st.cut.reverse ? st.cut.end - through : st.cut.start + through;
+    const t = st.heardAt();
+    if (t !== null) {
       g.fillStyle = col('--needle');
       g.fillRect(Math.round(this.x(t)) - 1, 0, 2, H);
     }
@@ -240,7 +231,7 @@ export class Waveform {
         g.fillStyle = col('--selection');
         g.fillRect(sa, y, Math.max(1, sb - sa), each);
       }
-      g.fillStyle = on ? col(`--stem-${s}`) : col('--desktop-dot');
+      g.fillStyle = on ? col(`--stem-${s}`) : col('--off');
       for (let x = 0; x < w; x++) {
         const v = Math.max(0.5, (data[s][x]! / top) * (each / 2 - 3));
         g.fillRect(x, y + each / 2 - v, 1, v * 2);

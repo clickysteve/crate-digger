@@ -5,7 +5,7 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl, weighUploaderClaim } from '../model/licence.ts';
-import type { Crate, DigRecord, Licence, Source, Track } from '../model/types.ts';
+import type { Art, Crate, DigRecord, Licence, Source, Track } from '../model/types.ts';
 import { getJson, httpsUrl, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Wikimedia Commons';
@@ -119,6 +119,37 @@ const records = (r: Response, crate?: Crate): DigRecord[] =>
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
     .flatMap((p) => recordFromPage(p, crate) ?? []);
 
+interface Usage {
+  query?: {
+    pages?: Record<string, { title: string; index?: number; globalusage?: { wiki: string; title: string; ns?: string | number }[]; categories?: { title: string }[]; thumbnail?: { source: string }; pageimage?: string; imageinfo?: { thumburl?: string; mime?: string }[] }>;
+  };
+}
+const PHOTO = /\.(jpe?g|png|tiff?|webp|gif)$/i;
+const filePage = (name: string): string => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(name.replace(/ /g, '_'))}`;
+
+async function photographs(from: Record<string, string>, signal?: AbortSignal): Promise<Art | null> {
+  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', ...from, prop: 'imageinfo', iiprop: 'url|mime', iiurlwidth: '1000' });
+  const f = Object.values((await getJson<Usage>(WHO, `${API}?${q}`, signal)).query?.pages ?? {})
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+    .find((p) => p.imageinfo?.[0]?.thumburl && /^image\/(jpeg|tiff|webp)$/.test(p.imageinfo[0].mime ?? ''));
+  if (!f) return null;
+  const name = f.title.replace(/^File:/, '');
+  return { urls: [httpsUrl(f.imageinfo![0]!.thumburl!)], kind: 'related', caption: name.replace(/\.\w+$/, '').replace(/_/g, ' '), page: filePage(name) };
+}
+
+/** The nearest photograph to a place, for recordings that know where they were made. */
+export async function photoNear(lat: number, lon: number, signal?: AbortSignal): Promise<Art | null> {
+  for (const [radius, where] of [['1000', 'Photograph taken nearby'], ['10000', 'Photograph from the area']] as const) {
+    const a = await photographs({ generator: 'geosearch', ggsnamespace: '6', ggscoord: `${lat}|${lon}`, ggsradius: radius, ggslimit: '12', ggsprimary: 'all' }, signal);
+    if (a) return { ...a, caption: `${where}: ${a.caption.slice(0, 90)}` };
+  }
+  return null;
+}
+
+/** Encyclopedia articles only (not talk or user pages), English first. */
+export const articles = (usage: { wiki: string; title: string; ns?: string | number }[]) =>
+  usage.filter((u) => Number(u.ns) === 0 && /^[a-z-]+\.wikipedia\.org$/.test(u.wiki)).sort((a, b) => Number(b.wiki === 'en.wikipedia.org') - Number(a.wiki === 'en.wikipedia.org'));
+
 const PAGE = 20;
 
 export const commons: Source = {
@@ -158,5 +189,22 @@ export const commons: Source = {
   async resolve(record) {
     if (!record.tracks?.length) throw new SourceError('unplayable', 'This file cannot be played here.');
     return record;
+  },
+
+  /** Sounds have no cover here, but the article a sound illustrates usually has a picture of the same thing. */
+  async art(record, { signal }): Promise<Art | null> {
+    const p = new URLSearchParams({ action: 'query', format: 'json', origin: '*', pageids: record.id, prop: 'globalusage|categories', gulimit: '50', guprop: 'namespace', cllimit: '50', clshow: '!hidden' });
+    const about = Object.values((await getJson<Usage>(WHO, `${API}?${p}`, signal)).query?.pages ?? {})[0];
+    const used = articles(about?.globalusage ?? [])[0];
+    if (used) {
+      const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', titles: used.title.replace(/_/g, ' '), prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '1000', pilicense: 'free' });
+      const page = Object.values((await getJson<Usage>('Wikipedia', `https://${used.wiki}/w/api.php?${q}`, signal)).query?.pages ?? {})[0];
+      if (page?.thumbnail && page.pageimage && PHOTO.test(page.pageimage)) return { urls: [httpsUrl(page.thumbnail.source)], kind: 'related', caption: `Picture from Wikipedia: ${used.title.replace(/_/g, ' ')}`, page: filePage(page.pageimage) };
+    }
+    const subject = (about?.categories ?? []).map((c) => c.title.replace(/^Category:/, '')).find((c) => !/^(audio|sounds?|files|recordings|\d|cc|pd|music of|songs|works|.*\b(audio|files|uploaded|missing|media)\b)/i.test(c));
+    if (!subject) return null;
+    // listing a category, unlike searching one, is never "too busy"
+    const found = await photographs({ generator: 'categorymembers', gcmtitle: `Category:${subject}`, gcmtype: 'file', gcmlimit: '30' }, signal);
+    return found ? { ...found, caption: `Picture from Commons: ${subject}` } : null;
   },
 };

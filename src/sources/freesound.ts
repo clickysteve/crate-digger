@@ -8,7 +8,7 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl } from '../model/licence.ts';
-import type { Crate, DigRecord, Filters, RightsFilter, Source } from '../model/types.ts';
+import type { Art, Crate, DigRecord, Filters, RightsFilter, Source } from '../model/types.ts';
 import { getJson, httpsUrl, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Freesound';
@@ -138,6 +138,12 @@ async function find(words: string, filters: Filters, page: number, crate: Crate 
 }
 
 /** False once the anonymous allowance is gone, so digging stops asking. */
+/** Freesound draws every sound; the drawing sits beside the preview, under the same number. */
+export function spectrumOf(previewUrl: string): string | undefined {
+  const m = /^https:\/\/cdn\.freesound\.org\/previews\/(\d+\/\d+_\d+)-/.exec(previewUrl);
+  return m ? `https://cdn.freesound.org/displays/${m[1]}_spec_L.jpg` : undefined;
+}
+
 export const freesoundCanDig = (): boolean => !!getToken() || !spent;
 
 export const freesound: Source = {
@@ -162,6 +168,13 @@ export const freesound: Source = {
     const r = await find(pick(c.words, random), filters, page, c, pick(['downloads_asc', 'created_asc', 'created_desc', 'score'], random), signal);
     return shuffle(r.records, random);
   },
+
+  async art(record): Promise<Art | null> {
+    const url = spectrumOf(record.tracks?.[0]?.url ?? '');
+    return url ? { urls: [url], kind: 'spectrum', caption: 'Spectrogram of this recording', page: record.pageUrl } : null;
+  },
+
+  thumb: (record) => spectrumOf(record.tracks?.[0]?.url ?? '')?.replace('_L.', '_M.'),
 
   async resolve(record) {
     if (!record.tracks?.[0]?.url) throw new SourceError('unplayable', 'This sound has no preview.');

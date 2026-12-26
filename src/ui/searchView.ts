@@ -3,7 +3,7 @@ import { matches } from '../model/filters.ts';
 import type { DigRecord, Filters, Source } from '../model/types.ts';
 import { isAbort, pick } from '../sources/http.ts';
 import { recordRow } from './bits.ts';
-import { h, win } from './dom.ts';
+import { h, page } from './dom.ts';
 
 /** Words that lead somewhere, for when none come to mind. */
 const DARTS = ['foghorn', 'glass harmonica', 'loom', 'whirligig', 'auctioneer', 'ice', 'pump organ', 'telegraph', 'hydrophone', 'steam calliope', 'beekeeping', 'yodel', 'tape loop', 'dawn chorus', 'typewriter', 'ferry', 'musical saw', 'weather balloon', 'fairground', 'bowed cymbal', 'lighthouse', 'cicada', 'hypnosis', 'arcade', 'cement mixer', 'stylophone', 'cave', 'metronome', 'geyser', 'sleeper train', 'counting', 'clapping', 'sewing machine', 'monks', 'pinball', 'kettle', 'swamp', 'bagpipe', 'relay', 'demonstration record'];
@@ -23,7 +23,7 @@ export function searchView(filterBar: HTMLElement, o: { sources: readonly Source
   const results = h('ul', { class: 'records' });
   const more = h('button', { hidden: true, onclick: () => void run(false) }, 'More from the archives');
   const form = h('form', { class: 'row searchbox', onsubmit: (e: Event) => { e.preventDefault(); void run(true); } }, input, h('button', { class: 'primary', type: 'submit' }, 'Search'), h('button', { type: 'button', title: 'Search for something at random', onclick: () => { input.value = pick(DARTS, Math.random); void run(true); } }, 'Throw a dart'));
-  const el = win('Search the archives', [form, filterBar, reports, results, more], { class: 'search-win' });
+  const el = page('Search the archives', [form, filterBar, reports, results, more], { class: 'search-win' });
 
   let legs: Leg[] = [];
   let asked = '';

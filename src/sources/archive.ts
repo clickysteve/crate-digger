@@ -8,8 +8,9 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl, weighUploaderClaim } from '../model/licence.ts';
-import type { Crate, DigRecord, RightsFilter, Source, Track } from '../model/types.ts';
-import { getJson, one, parseDuration, pick, plainText, shuffle, SourceError } from './http.ts';
+import type { Art, Crate, DigRecord, RightsFilter, Source, Track } from '../model/types.ts';
+import { photoNear } from './commons.ts';
+import { getJson, one, orAbort, parseDuration, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Internet Archive';
 const API = 'https://archive.org/advancedsearch.php';
@@ -163,6 +164,53 @@ export function tracksFromFiles(identifier: string, files: IaFile[]): Track[] {
   return tracks.sort((a, b) => a.no - b.no || a.name.localeCompare(b.name, undefined, { numeric: true })).map(({ no: _, ...t }) => t);
 }
 
+const PICTURE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
+/** The cover, the label or a photograph if there is one, else the archive's spectrogram. */
+export function artFromFiles(identifier: string, files: IaFile[], track = ''): Art | null {
+  const pictures = files.filter((f) => f.private !== 'true' && PICTURE.includes(ext(f.name)) && !/(^|\/)__ia_thumb|_thumb\.\w+$/i.test(f.name));
+  // the archive draws a waveform (PNG) and a spectrogram for every sound file
+  const drawn = (f: IaFile): boolean => /spectrogram/i.test(f.name + (f.format ?? '')) || (f.source === 'derivative' && f.format === 'PNG');
+  const mine = stem(track.split('/').pop() ?? '').toLowerCase();
+  const score = (f: IaFile): number => {
+    const n = f.name.toLowerCase();
+    return (/cover|front|folder|label|sleeve|album|itemimage/.test(n) ? 4 : 0) - (/back|inlay|tray|booklet|inside/.test(n) ? 3 : 0) + (mine.length > 3 && n.split('/').pop()!.startsWith(mine) ? 6 : 0) - (/\.thumbs\//.test(n) ? 8 : 0);
+  };
+  const photos = pictures.filter((f) => !drawn(f)).map((f) => ({ f, s: score(f) })).sort((a, b) => b.s - a.s);
+  const best = photos.filter((p) => p.s === photos[0]!.s);
+  // frames of a video: the first is often black, so take one from further in
+  const photo = best[best[0]?.f.name.includes('.thumbs/') ? Math.floor(best.length / 3) : 0]?.f;
+  const spectra = pictures.filter((f) => /spectrogram/i.test(f.name + (f.format ?? '')));
+  const spectrum = spectra.find((f) => mine && f.name.toLowerCase().includes(mine)) ?? spectra[0];
+  const f = photo ?? spectrum;
+  if (!f) return null;
+  const path = f.name.split('/').map(encodeURIComponent).join('/');
+  return {
+    // the image service scales it down first; the file itself is the fallback, unless it is huge
+    urls: [`https://iiif.archive.org/image/iiif/3/${encodeURIComponent(`${identifier}/${f.name}`)}/full/!1000,1000/0/default.jpg`, ...(Number(f.size) > 4e6 ? [] : [`https://archive.org/download/${encodeURIComponent(identifier)}/${path}`])],
+    kind: photo ? 'own' : 'spectrum',
+    caption: photo ? 'Picture kept with this recording' : 'Spectrogram of this recording',
+    page: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+  };
+}
+
+interface Metadata {
+  files?: IaFile[];
+  metadata?: Record<string, unknown>;
+}
+/** The sound and the picture are both listed here, so one answer serves both. */
+const described = new Map<string, Promise<Metadata>>();
+function describe(id: string): Promise<Metadata> {
+  let p = described.get(id);
+  if (!p) {
+    p = getJson<Metadata>(WHO, `https://archive.org/metadata/${encodeURIComponent(id)}`);
+    p.catch(() => described.delete(id));
+    described.set(id, p);
+    if (described.size > 20) described.delete(described.keys().next().value!);
+  }
+  return p;
+}
+
 export const archive: Source = {
   id: 'archive',
   label: 'Internet Archive',
@@ -197,7 +245,7 @@ export const archive: Source = {
   },
 
   async resolve(record, { signal, random }) {
-    const m = await getJson<{ files?: IaFile[]; metadata?: Record<string, unknown> }>(WHO, `https://archive.org/metadata/${encodeURIComponent(record.id)}`, signal);
+    const m = await orAbort(describe(record.id), signal);
     if (one(m.metadata?.['access-restricted-item']) === 'true') throw new SourceError('unplayable', 'This item is restricted at the Internet Archive.');
     const tracks = tracksFromFiles(record.id, m.files ?? []);
     if (!tracks.length) throw new SourceError('unplayable', 'This item has no audio that can be played here.');
@@ -205,6 +253,18 @@ export const archive: Source = {
     const duration = tracks[track]!.duration;
     return { ...record, tracks, track, ...(duration ? { duration } : {}) };
   },
+
+  async art(record, { signal }) {
+    const m = await orAbort(describe(record.id), signal);
+    const kept = artFromFiles(record.id, m.files ?? [], decodeURIComponent(record.tracks?.[record.track]?.url ?? ''));
+    if (kept?.kind === 'own') return kept;
+    // the sound map says exactly where each recording was made
+    const [lat, lon] = [Number(one(m.metadata?.latitude) || NaN), Number(one(m.metadata?.longitude) || NaN)];
+    const place = lat || lon ? await photoNear(lat, lon, signal).catch(() => null) : null;
+    return place ?? kept;
+  },
+
+  thumb: (record) => `https://archive.org/services/img/${encodeURIComponent(record.id)}`,
 };
 
 const sizes = new Map<string, number>();

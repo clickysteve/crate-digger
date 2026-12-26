@@ -1,7 +1,7 @@
 /**
  * Record sleeves nobody ever printed. Each recording gets its own cover, drawn from its id, in
- * the manner of library-music and folkways sleeves: two inks, plain shapes, no pictures borrowed
- * from anywhere.
+ * the manner of library-music and folkways sleeves: two inks and plain shapes. They stand in
+ * wherever an archive has no picture.
  */
 import type { DigRecord } from '../model/types.ts';
 
@@ -93,13 +93,23 @@ const DRAWINGS: Draw[] = [
   },
 ];
 
-export function sleeveSvg(r: Pick<DigRecord, 'uid'>): SVGSVGElement {
+// built only from numbers and fixed strings, never from archive text
+function markup(r: Pick<DigRecord, 'uid'>): string {
   const random = rng(hash(r.uid));
   const draw = DRAWINGS[Math.floor(random() * DRAWINGS.length)]!;
+  return `<rect width="${S}" height="${S}" fill="${P}"/>${draw(random)}`;
+}
+
+export function sleeveSvg(r: Pick<DigRecord, 'uid'>): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', `0 0 ${S} ${S}`);
   svg.setAttribute('aria-hidden', 'true');
-  // built only from numbers and fixed strings above, never from archive text
-  svg.innerHTML = `<rect width="${S}" height="${S}" fill="${P}"/>${draw(random)}`;
+  svg.innerHTML = markup(r);
   return svg;
+}
+
+/** The same sleeve as an image that stands on its own, with its inks mixed in. */
+export function sleeveUrl(r: Pick<DigRecord, 'uid'>, p: { accent: string; paper: string }): string {
+  const inked = markup(r).replaceAll(I, '#14130f').replaceAll(C, p.accent).replaceAll(P, p.paper);
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 ${S} ${S}">${inked}</svg>`)}`;
 }

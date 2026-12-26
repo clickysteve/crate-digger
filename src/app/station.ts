@@ -152,6 +152,17 @@ export class Station {
     }
   }
 
+  /** Where in the recording the sound being heard comes from, or null in silence. */
+  heardAt(): number | null {
+    const { deck, cut } = this;
+    if (!deck.playing) return null;
+    const pos = deck.position();
+    if (deck.playing.what === 'recording') return pos;
+    // the cut's own clock runs at the pitched speed, and backwards when reversed
+    const through = Math.min(cut.end - cut.start, pos * (cut.pitchMode === 'tape' ? 2 ** (cut.pitch / 12) : 1));
+    return cut.reverse ? cut.end - through : cut.start + through;
+  }
+
   get long(): boolean {
     return !!this.loaded && !this.loaded.whole && this.loaded.total > WHOLE_SECONDS;
   }

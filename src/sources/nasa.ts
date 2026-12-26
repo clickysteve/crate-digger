@@ -58,6 +58,10 @@ async function find(words: string, page: number, signal?: AbortSignal) {
   return r.collection;
 }
 
+/** What a photograph might be filed under: mission names and proper words, not the business of recording. */
+export const pictureWords = (title: string): string[] =>
+  title.replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter((w) => w.length > 1 && !/^(audio|sound|sounds|recording|raw|the|of|and|from|at|in|on|for|with|part|tape|channel|highlights?|mp3|wav)$/i.test(w));
+
 export const nasa: Source = {
   id: 'nasa',
   label: 'NASA',
@@ -94,5 +98,23 @@ export const nasa: Source = {
     if (bytes === null) throw new SourceError('unplayable', 'NASA’s audio server is not letting browsers read this one at the moment.');
     const track: Track = { name: record.title, url: assetUrl(url), format: mp3 ? 'mp3' : 'm4a', ...(bytes ? { bytes } : {}) };
     return { ...record, tracks: [track], track: 0 };
+  },
+
+  /** NASA keeps no pictures with its audio, but its photographs are in the same library. */
+  async art(record, { signal }) {
+    const words = pictureWords(record.title);
+    for (const q of new Set([words.slice(0, 3).join(' '), words.slice(0, 1).join(' '), 'mission control'])) {
+      if (!q) continue;
+      const p = new URLSearchParams({ q, media_type: 'image', page_size: '12' });
+      const r = await getJson<{ collection: { items: (Item & { links?: { href: string; width?: number; render?: string }[] })[] } }>(WHO, `https://images-api.nasa.gov/search?${p}`, signal);
+      const found = r.collection.items.filter((i) => i.links?.length);
+      if (!found.length) continue;
+      // the same recording always gets the same photograph
+      const i = found[[...record.id].reduce((a, c) => a + c.charCodeAt(0), 0) % found.length]!;
+      const size = (l: { width?: number }): number => Math.abs((l.width ?? 400) - 1100);
+      const urls = i.links!.filter((l) => /\.(jpe?g|png)$/i.test(l.href)).sort((a, b) => size(a) - size(b)).map((l) => assetUrl(l.href));
+      if (urls.length) return { urls: urls.slice(0, 2), kind: 'related', caption: `NASA photograph: ${plainText(i.data[0]?.title ?? 'untitled').slice(0, 80)}`, page: `https://images.nasa.gov/details/${encodeURIComponent(i.data[0]!.nasa_id)}` };
+    }
+    return null;
   },
 };

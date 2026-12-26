@@ -153,7 +153,7 @@ describe('housekeeping', () => {
       const [x, y] = [lum(col(a)), lum(col(b))].sort((p, q) => q - p);
       return (x! + 0.05) / (y! + 0.05);
     };
-    const pairs: [string, string][] = [['ink', 'paper'], ['ink', 'desktop'], ['ink', 'selection'], ['ink', 'board'], ['dim', 'paper'], ['dim', 'paper-sunk'], ['dim', 'desktop'], ['good', 'well'], ['warn', 'well'], ['activity', 'well'], ['paper', 'activity'], ['paper', 'good'], ['lcd-text', 'lcd-bg']];
+    const pairs: [string, string][] = [['ink', 'paper'], ['dim', 'paper'], ['good', 'paper'], ['warn', 'paper'], ['activity', 'paper'], ['accent', 'paper']];
     for (const m of css.matchAll(/--((?:cat|k)-[a-z]+): #/g)) pairs.push(['paper', m[1]!]);
     for (const [a, b] of pairs) expect(ratio(a, b), `${a} on ${b}`).toBeGreaterThanOrEqual(4.5);
   });

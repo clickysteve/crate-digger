@@ -2,13 +2,13 @@ import { clock } from '../app/credits.ts';
 import type { Cut, Library } from '../app/library.ts';
 import type { DigRecord } from '../model/types.ts';
 import { recordRow } from './bits.ts';
-import { ask, h, toast, win } from './dom.ts';
+import { ask, h, toast, page } from './dom.ts';
 
 export function cratesView(lib: Library, o: { current: () => string | undefined; open: (r: DigRecord, cut?: Cut) => void; exportCrate: () => void; downloadCut: (c: Cut) => void }) {
   const tabs = h('div', { class: 'dividers', role: 'group', 'aria-label': 'Your crates' });
   const tools = h('div', { class: 'row' });
   const list = h('ul', { class: 'records' });
-  const el = win('My crates', [tabs, tools, list], { class: 'crates-win' });
+  const el = page('My crates', [tabs, tools, list], { class: 'crates-win' });
 
   function draw(): void {
     const c = lib.crate;
@@ -23,7 +23,7 @@ export function cratesView(lib: Library, o: { current: () => string | undefined;
     );
     const others = lib.collections.filter((x) => x.id !== c.id);
     list.replaceChildren(
-      ...(c.items.length ? [] : [h('li', { class: 'dim empty-note' }, 'This crate is empty. KEEP RECORD bookmarks what is on the deck; KEEP CUT saves the fragment you made.')]),
+      ...(c.items.length ? [] : [h('li', { class: 'dim empty-note' }, 'This crate is empty. Keep record bookmarks what is on the deck; Keep cut saves the fragment you made.')]),
       ...c.items.map((i) =>
         recordRow(
           i.record,

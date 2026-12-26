@@ -14,4 +14,3 @@ const contrast = (a: string, b: string): number => {
 const inks = [...css.matchAll(/--((?:cat|k|stem)-[a-z]+): #/g)].map((m) => m[1]!);
 
 it.each(['ink', 'dim', 'activity', 'good', 'warn', ...inks])('%s is readable on paper', (v) => expect(contrast(v, 'paper')).toBeGreaterThanOrEqual(4.5));
-it('the counter is readable', () => expect(contrast('lcd-text', 'lcd-bg')).toBeGreaterThanOrEqual(4.5));

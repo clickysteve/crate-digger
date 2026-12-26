@@ -80,6 +80,7 @@ test.describe('with the real model', () => {
     await page.getByRole('button', { name: 'My crates' }).click();
     await expect(page.locator('.cut-name')).toContainText('_drums_');
     await page.locator('.cut-name').click();
+    await page.getByRole('button', { name: /^On the deck/ }).click();
     await expect(page.locator('.lanes')).toBeVisible({ timeout: 40_000 });
     await expect(bass).toHaveAttribute('aria-pressed', 'false');
     await page.getByRole('button', { name: 'Join stems' }).click();

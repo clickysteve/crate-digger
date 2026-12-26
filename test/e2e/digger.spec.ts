@@ -73,6 +73,7 @@ test('kept cuts survive a reload and export with their credits', async ({ page }
   expect(new TextDecoder().decode(files.find((f) => f.name.endsWith('CREDITS.txt'))!.data)).toContain('Test Hand');
   // and the cut goes back on the deck
   await page.locator('.cut-name').click();
+  await page.getByRole('button', { name: /^On the deck/ }).click();
   await ready(page);
 });
 
@@ -137,6 +138,8 @@ test('search shows what each archive answered, including the one that would not'
   await expect(page.locator('.search-win .records > li')).toHaveCount(6);
   await expect(page.locator('.reports .failed')).toContainText('Freesound');
   await page.locator('.search-win .records > li').nth(2).getByRole('button').first().click();
+  // the results stay up, with the record a click away
+  await page.getByRole('button', { name: 'On the deck: Record three' }).click();
   await ready(page);
   await expect(title(page)).toHaveText('Record three');
 });
@@ -154,9 +157,52 @@ test('a chosen divider stays readable under the pointer', async ({ page }) => {
   await archives(page, SIX);
   await page.goto('/');
   const d = page.getByRole('button', { name: 'Anything', exact: true });
-  const colour = () => d.evaluate((e) => getComputedStyle(e).backgroundColor);
+  const colour = () => d.evaluate((e) => getComputedStyle(e).color);
   await page.mouse.move(0, 0);
   const before = await colour();
   await d.hover();
   expect(await colour()).toBe(before);
+});
+
+test('the picture comes from the archive and the page takes its colour', async ({ page }) => {
+  await archives(page, [{ id: 'pic', title: 'With a cover', licence: BY, cover: true }]);
+  await page.goto('/');
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'));
+  await dig(page).click();
+  await ready(page);
+  await expect(page.locator('.picture-credit')).toContainText('Picture kept with this recording');
+  // the cover is plain blue
+  await expect.poll(async () => { const c = await accent(); return parseInt(c.slice(5, 7), 16) - parseInt(c.slice(1, 3), 16); }).toBeGreaterThan(80);
+  const box = (await page.locator('.record').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.485, box.y + box.height * 0.5 - 20);
+  await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+});
+
+test('without a picture a sleeve is drawn, and says so', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await expect(page.locator('.picture-credit')).toContainText('drawn here');
+});
+
+test('dragging along the grooves makes a cut; a click drops the needle', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.waitForTimeout(900);
+  const box = (await page.locator('.record').boundingBox())!;
+  const R = Math.min(box.width * 0.445, box.height * 0.44);
+  const at = (a: number) => [box.x + box.width * 0.485 + Math.cos(a) * R * 0.7, box.y + box.height * 0.5 + Math.sin(a) * R * 0.7] as const;
+  const before = await page.locator('.lcd').textContent();
+  await page.mouse.move(...at(1.6));
+  await page.mouse.down();
+  await page.mouse.move(...at(2), { steps: 4 });
+  await page.mouse.move(...at(2.6), { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('.lcd')).not.toHaveText(before!);
+  await page.keyboard.press(' ');
+  await page.mouse.click(...at(4));
+  await expect(page.locator('.transport .live')).toHaveCount(1);
 });

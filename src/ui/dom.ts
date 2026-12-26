@@ -19,9 +19,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
 export const link = (url: string, text: string, cls = ''): HTMLElement =>
   /^https:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: cls }, text, h('span', { class: 'sr' }, ' (opens in a new tab)')) : h('span', { class: cls }, text);
 
-/** A GEM window: pin-striped title bar with the name knocked out, and an optional note on the right. */
-export function win(title: string, body: Child[], opts: { class?: string; note?: Node; id?: string } = {}): HTMLElement {
-  return h('section', { class: `win ${opts.class ?? ''}`, 'aria-label': title, id: opts.id }, h('div', { class: 'titlebar' }, h('h2', {}, title), opts.note ?? null), h('div', { class: 'body' }, body));
+/** One page of the right-hand column. */
+export function page(title: string, body: Child[], opts: { class?: string } = {}): HTMLElement {
+  return h('section', { class: `page ${opts.class ?? ''}`, 'aria-label': title }, h('h2', {}, title), body);
 }
 
 export function select<T extends string>(label: string, options: { id: T; label: string }[], value: T, onpick: (v: T) => void): HTMLElement {
