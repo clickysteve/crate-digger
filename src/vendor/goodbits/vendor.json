@@ -1,0 +1,9 @@
+{
+  "source": "https://github.com/clickysteve/the-good-bits",
+  "commit": "a80bc7f5cce23ef2f790217298f7bc803a0b58ac",
+  "licence": "MIT, Copyright (c) 2026 Steve Blythe",
+  "files": {
+    "js/dsp.js": "b53952d9c5425bac9a8a5bd1188f8360d881ca4ef725f35b1fc3a592a53ad074",
+    "js/dsp/stretch/fft.js": "a570f668852b1ddda1068947f3924afdecc6ca44e530aabb7bdf4068bd5437e9"
+  }
+}

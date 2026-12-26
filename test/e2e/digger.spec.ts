@@ -1,0 +1,162 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { readZip } from '@slopfactory/core/export';
+import { readTags } from '../../src/audio/wavInfo.ts';
+import { archives, BY, PDM } from './mock.ts';
+
+const dig = (p: Page) => p.locator('button.dig');
+const title = (p: Page) => p.locator('.card h3');
+const ready = async (p: Page) => {
+  await expect(p.getByRole('button', { name: '▶ Cut' }).or(p.getByRole('button', { name: '■ Stop' })).first()).toBeEnabled();
+  await expect(p.locator('.chip').first()).toBeVisible();
+};
+const SIX = ['one', 'two', 'three', 'four', 'five', 'six'].map((id) => ({ id, title: `Record ${id}`, licence: BY }));
+
+let errors: string[] = [];
+test.beforeEach(({ page }) => {
+  errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+});
+test.afterEach(() => expect(errors).toEqual([]));
+
+test('dig, hear it, dig again, flip back', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await expect(page.locator('.card-rights')).toContainText('CC BY 4.0');
+  await expect(page.locator('.chip.k-rhythm').first()).toContainText('120 bpm');
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  const first = await title(page).textContent();
+  await page.keyboard.press('d');
+  await expect(title(page)).not.toHaveText(first!);
+  await ready(page);
+  await page.keyboard.press('ArrowLeft');
+  await expect(title(page)).toHaveText(first!);
+});
+
+test('a WAV downloads with its credit inside and the edits applied', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.locator('.chip.k-rhythm').first().click();
+  const save = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download WAV' }).click()]);
+    return { name: d.suggestedFilename(), bytes: new Uint8Array(await readFile(await d.path())) };
+  };
+  const plain = await save();
+  expect(plain.name).toMatch(/^120bpm_record-.*\.wav$/);
+  expect(JSON.stringify(readTags(plain.bytes))).toContain('Test Hand');
+  expect(JSON.stringify(readTags(plain.bytes))).toContain('creativecommons.org/licenses/by/4.0');
+  // an octave up on tape is half as long
+  await page.getByLabel('Pitch').fill('12');
+  const high = await save();
+  expect(high.bytes.length / plain.bytes.length).toBeGreaterThan(0.45);
+  expect(high.bytes.length / plain.bytes.length).toBeLessThan(0.55);
+});
+
+test('kept cuts survive a reload and export with their credits', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.keyboard.press('s');
+  await expect(page.locator('#toast')).toContainText('Cut kept');
+  await page.reload();
+  await page.getByRole('button', { name: 'My crates' }).click();
+  await expect(page.locator('.cuts li')).toHaveCount(1);
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export crate' }).click()]);
+  const files = await readZip(new Uint8Array(await readFile(await d.path())));
+  const names = files.map((f) => f.name);
+  expect(names.some((n) => n.endsWith('.wav'))).toBe(true);
+  expect(new TextDecoder().decode(files.find((f) => f.name.endsWith('CREDITS.txt'))!.data)).toContain('Test Hand');
+  // and the cut goes back on the deck
+  await page.locator('.cut-name').click();
+  await ready(page);
+});
+
+test('audition-only recordings play but cannot be saved', async ({ page }) => {
+  await archives(page, [{ id: 'nolic', title: 'No licence given' }], { source: 'archive', rights: 'any' });
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await expect(page.locator('.card-rights')).toContainText(/audition/i);
+  await expect(page.getByRole('button', { name: 'Audition only' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Keep cut' })).toBeDisabled();
+});
+
+test('a doubtful public-domain claim is questioned once before saving', async ({ page }) => {
+  await archives(page, [{ id: 'dubious', title: 'Claimed', licence: PDM, date: '1985' }], { source: 'archive', rights: 'any' });
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.getByRole('button', { name: 'Download WAV' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Check first');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Understood/ }).click()]);
+  expect(d.suggestedFilename()).toMatch(/\.wav$/);
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download WAV' }).click()]);
+});
+
+test('digging again passes over a record that will not load', async ({ page }) => {
+  await archives(page, [{ id: 'stuck', title: 'Stuck record', licence: BY, stuck: true }], { source: 'archive' });
+  await page.goto('/');
+  await dig(page).click();
+  await expect(title(page)).toHaveText('Stuck record');
+  await expect(dig(page)).toContainText('again to skip');
+  await page.unroute('https://archive.org/advancedsearch.php**');
+  await page.unroute('https://archive.org/metadata/*');
+  await page.unroute('https://archive.org/download/**');
+  await archives(page, SIX);
+  await dig(page).click();
+  await ready(page);
+  await expect(title(page)).toContainText('Record');
+});
+
+test('a long recording is entered part way and the needle can be dropped again', async ({ page }) => {
+  const log = await archives(page, [{ id: 'hour', title: 'An hour of it', licence: BY, long: 3600 }]);
+  await page.goto('/');
+  await dig(page).click();
+  const strip = page.locator('.strip');
+  await expect(strip).toContainText('of 1:00:00');
+  expect(log.ranges).toHaveLength(1);
+  const [from, to] = log.ranges[0]!.match(/\d+/g)!.map(Number) as [number, number];
+  expect(from).toBeGreaterThan(0);
+  expect(to - from).toBeLessThan(3_000_000);
+  await strip.locator('.whole').click({ position: { x: 2, y: 5 } });
+  await expect(strip).toContainText('0:00 to 3:00');
+  expect(log.ranges[1]).toMatch(/^bytes=0-/);
+});
+
+test('search shows what each archive answered, including the one that would not', async ({ page }) => {
+  await archives(page, SIX, { source: 'any' });
+  await page.goto('/');
+  await page.getByRole('navigation').getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('searchbox').fill('foghorn');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.search-win .records > li')).toHaveCount(6);
+  await expect(page.locator('.reports .failed')).toContainText('Freesound');
+  await page.locator('.search-win .records > li').nth(2).getByRole('button').first().click();
+  await ready(page);
+  await expect(title(page)).toHaveText('Record three');
+});
+
+test('fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('a chosen divider stays readable under the pointer', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  const d = page.getByRole('button', { name: 'Anything', exact: true });
+  const colour = () => d.evaluate((e) => getComputedStyle(e).backgroundColor);
+  await page.mouse.move(0, 0);
+  const before = await colour();
+  await d.hover();
+  expect(await colour()).toBe(before);
+});
