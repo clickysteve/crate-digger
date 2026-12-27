@@ -273,6 +273,23 @@ export const archive: Source = {
     return { ...record, tracks, track, ...(duration ? { duration } : {}) };
   },
 
+  open(url, { signal }) {
+    // /details/<item>, or a file inside it: /details/<item>/<file> or /download/<item>/<file>
+    const [, id, file] = /^\/(?:details|download|embed)\/([^/]+)(?:\/(.+))?/.exec(url.pathname) ?? [];
+    if (!/(^|\.)archive\.org$/.test(url.hostname) || !id) return null;
+    return (async () => {
+      const identifier = decodeURIComponent(id);
+      const m = await orAbort(describe(identifier), signal);
+      if (!m.metadata) throw new SourceError('unplayable', 'The Internet Archive has nothing at that address.');
+      const record = await archive.resolve({ ...recordFromDoc({ ...(m.metadata as Partial<Doc>), identifier }), tracks: [], track: 0 }, { signal, random: () => 0 } as SourceContext);
+      const wanted = file ? stem(decodeURIComponent(file)) : '';
+      const track = Math.max(0, record.tracks!.findIndex((t) => [t, t.lossless].some((f) => f && stem(decodeURIComponent(f.url)).endsWith(`/${identifier}/${wanted}`))));
+      const { duration: _, ...rest } = record;
+      const duration = record.tracks![track]!.duration;
+      return { ...rest, track, ...(duration ? { duration } : {}) };
+    })();
+  },
+
   async leads(record, { signal }) {
     const m = (await orAbort(describe(record.id), signal)).metadata ?? {};
     const out: Lead[] = [];

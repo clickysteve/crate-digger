@@ -9,7 +9,7 @@
 import { guessCategory } from '../model/categories.ts';
 import type { Art, CategoryId, Crate, DigRecord, Lead, Licence, Source } from '../model/types.ts';
 import { articlePicture } from './commons.ts';
-import { getJson, keyWords, plainText, shuffle } from './http.ts';
+import { getJson, keyWords, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'The BBC';
 const API = 'https://sound-effects-api.bbcrewind.co.uk/api/sfx/search';
@@ -130,6 +130,17 @@ export const bbc: Source = {
     const c = CRATES.find((x) => x.id === crate.id)!;
     const r = await find(c.find, Math.floor(random() * Math.min(PAGES, Math.floor(c.about / ROWS))), signal);
     return shuffle(r.sounds.map((s) => recordFromSound(s, c)), random);
+  },
+
+  open(url, { signal }) {
+    if (!/^sound-effects(-media)?\.bbcrewind\.co\.uk$/.test(url.hostname)) return null;
+    const id = url.searchParams.get('q') ?? /^\/mp3\/([^/]+)\.mp3$/.exec(url.pathname)?.[1];
+    if (!id) return null;
+    return find({ query: id }, 0, signal).then((r) => {
+      const found = r.sounds.find((s) => s.id.toLowerCase() === id.toLowerCase());
+      if (!found) throw new SourceError('unplayable', 'That BBC link is a search, not one sound. Copy the link of a single sound.');
+      return recordFromSound(found);
+    });
   },
 
   async resolve(record) {

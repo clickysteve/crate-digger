@@ -194,6 +194,14 @@ export const freesound: Source = {
 
   thumb: (record) => spectrumOf(record.tracks?.[0]?.url ?? '')?.replace('_L.', '_M.'),
 
+  open(url, { signal }) {
+    const id = /^\/(?:people\/[^/]+\/sounds|s)\/(\d+)/.exec(url.pathname)?.[1];
+    if (!/(^|\.)freesound\.org$/.test(url.hostname) || !id) return null;
+    const token = getToken();
+    if (!token) return Promise.reject(new SourceError('auth', 'Freesound only opens links for people with an API token. Add yours under Sources; it is free.'));
+    return getJson<FsSound>(WHO, `https://freesound.org/apiv2/sounds/${id}/`, signal, { Authorization: `Token ${token}` }).then((s) => recordFromSound(s));
+  },
+
   async resolve(record) {
     if (!record.tracks?.[0]?.url) throw new SourceError('unplayable', 'This sound has no preview.');
     return record;

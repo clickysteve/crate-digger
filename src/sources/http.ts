@@ -1,4 +1,5 @@
 /** Fetching JSON from archives, with errors a person can read. */
+import { fetchAudio } from './local.ts';
 
 export type SourceErrorCode = 'busy' | 'limit' | 'auth' | 'offline' | 'unplayable' | 'failed';
 
@@ -105,7 +106,7 @@ export function shuffle<T>(xs: readonly T[], random: () => number): T[] {
  */
 export async function sizeOf(url: string, signal?: AbortSignal): Promise<number | null> {
   try {
-    const r = await fetch(url, { signal: withTimeout(signal, 15_000), credentials: 'omit' });
+    const r = await fetchAudio(url, { signal: withTimeout(signal, 15_000), credentials: 'omit' });
     await r.body?.cancel();
     return r.ok ? Number(r.headers.get('content-length')) || 0 : null;
   } catch (e) {

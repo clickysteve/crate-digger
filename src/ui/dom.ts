@@ -34,9 +34,9 @@ export function select<T extends string>(label: string, options: { id: T; label:
 }
 
 /** Ask something in a dialog. Resolves to the text (or 'ok'), or null when cancelled. */
-export function ask(o: { title: string; text: string; ok: string; value?: string; danger?: boolean }): Promise<string | null> {
+export function ask(o: { title: string; text: string; ok: string; value?: string; danger?: boolean; hint?: string; max?: number }): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = o.value !== undefined ? h('input', { type: 'text', value: o.value, 'aria-label': o.title, maxlength: '60' }) : null;
+    const input = o.value !== undefined ? h('input', { type: 'text', value: o.value, 'aria-label': o.title, maxlength: String(o.max ?? 60), placeholder: o.hint }) : null;
     const d = h(
       'dialog',
       { class: 'ask' },

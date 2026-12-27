@@ -83,7 +83,7 @@ export async function archives(page: Page, items: Item[], filters: Record<string
   await page.route('https://archive.org/metadata/*', (r) => {
     const i = items.find((x) => r.request().url().endsWith(`/${x.id}`))!;
     const data = mp3s.get(i.id);
-    return json(r, { metadata: { creator: i.creator ?? 'Test Hand' }, files: [...(i.cover ? [{ name: 'cover.jpg', format: 'JPEG', source: 'original', size: '900' }] : []), data ? { name: 'side.mp3', length: String(i.long), size: String(data.length) } : { name: 'side.wav', length: '8', size: String(audio.length) }] });
+    return json(r, { metadata: { title: i.title, creator: i.creator ?? 'Test Hand', ...(i.licence ? { licenseurl: i.licence } : {}) }, files: [...(i.cover ? [{ name: 'cover.jpg', format: 'JPEG', source: 'original', size: '900' }] : []), data ? { name: 'side.mp3', length: String(i.long), size: String(data.length) } : { name: 'side.wav', length: '8', size: String(audio.length) }] });
   });
   await page.route('https://archive.org/download/**', async (r) => {
     const i = items.find((x) => r.request().url().includes(`/${x.id}/`))!;

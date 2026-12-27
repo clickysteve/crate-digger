@@ -3,6 +3,7 @@ import { matches } from '../model/filters.ts';
 import { allows } from '../model/licence.ts';
 import type { DigRecord, Filters, Source } from '../model/types.ts';
 import { isAbort, pick } from '../sources/http.ts';
+import { asLink } from '../sources/registry.ts';
 import { recordRow } from './bits.ts';
 import { h, page } from './dom.ts';
 
@@ -18,8 +19,8 @@ interface Leg {
   message?: string;
 }
 
-export function searchView(filterBar: HTMLElement, o: { sources: readonly Source[]; filters: () => Filters; current: () => string | undefined; open: (r: DigRecord) => void }) {
-  const input = h('input', { type: 'search', placeholder: 'foghorn, pump organ, numbers station…', 'aria-label': 'Search the archives' });
+export function searchView(filterBar: HTMLElement, o: { sources: readonly Source[]; filters: () => Filters; current: () => string | undefined; open: (r: DigRecord) => void; openLink: (text: string) => void }) {
+  const input = h('input', { type: 'search', placeholder: 'foghorn, pump organ… or paste a link', 'aria-label': 'Search the archives' });
   const reports = h('ul', { class: 'reports', 'aria-live': 'polite' });
   const results = h('ul', { class: 'records' });
   const more = h('button', { hidden: true, onclick: () => void run(false) }, 'More from the archives');
@@ -71,6 +72,7 @@ export function searchView(filterBar: HTMLElement, o: { sources: readonly Source
 
   async function run(fresh: boolean): Promise<void> {
     const text = input.value.trim();
+    if (fresh && asLink(text)) return o.openLink(text);
     if (fresh) {
       abort.abort();
       abort = new AbortController();

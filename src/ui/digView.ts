@@ -3,7 +3,7 @@ import { pictureNow } from '../app/artwork.ts';
 import { CATEGORIES } from '../model/categories.ts';
 import type { CategoryId, DigRecord, Filters } from '../model/types.ts';
 import { mini } from './bits.ts';
-import { h } from './dom.ts';
+import { ask, h } from './dom.ts';
 
 export interface DigActions {
   dig(): void;
@@ -12,6 +12,10 @@ export interface DigActions {
   /** straight to one already dug */
   goto(index: number): void;
   divider(c: CategoryId | 'any'): void;
+  /** put on a recording by its web address */
+  openLink(text: string): void;
+  /** choose a file from this computer */
+  pickFile(): void;
   /** back to digging anywhere */
   unfollow(): void;
 }
@@ -30,12 +34,18 @@ export function digView(filterBar: HTMLElement, act: DigActions) {
   const history = h('div', { class: 'history' }, back, strip, forward, note);
   const threadText = h('span', {});
   const thread = h('p', { class: 'thread', hidden: true }, threadText, h('button', { onclick: () => act.unfollow() }, 'Dig anywhere'));
-  const el = h('section', { class: 'dig-in', 'aria-label': 'Where to dig' }, history, thread, h('h3', {}, 'Dig in'), dividers, filterBar);
+  const askLink = async (): Promise<void> => {
+    const text = await ask({ title: 'Open a link', text: 'Paste the address of a recording at the Internet Archive, Wikimedia Commons, Freesound, NASA or BBC Sound Effects.', ok: 'Open', value: '', hint: 'https://archive.org/details/…', max: 2000 });
+    if (text?.trim()) act.openLink(text);
+  };
+  const own = h('div', { class: 'open-own' }, h('h3', {}, 'Open'), h('button', { onclick: () => void askLink(), title: 'A recording from any of the archives, by its web address (O)' }, 'A link'), h('button', { onclick: () => act.pickFile(), title: 'You can also drop a file anywhere on the page. It is not uploaded.' }, 'A file'));
+  const el = h('section', { class: 'dig-in', 'aria-label': 'Where to dig' }, history, thread, h('h3', {}, 'Dig in'), dividers, filterBar, own);
   let drawn = '';
 
   return {
     el,
     button,
+    askLink: () => void askLink(),
     update(s: { trail: DigRecord[]; filters: Filters; busy: boolean; pos: number; heard: number; thread: { label: string; left: number } | null }): void {
       thread.hidden = !s.thread;
       if (s.thread) threadText.textContent = `Following ${s.thread.label}, ${s.thread.left || 'no'} more to dig. `;

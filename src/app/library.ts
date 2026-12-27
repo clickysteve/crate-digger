@@ -5,6 +5,7 @@
 import { IndexedDbSampleStore, sampleFromBytes, type SampleStore } from '@slopfactory/core/storage';
 import type { CutSettings } from '../audio/fragment.ts';
 import type { DigRecord } from '../model/types.ts';
+import { localId } from '../sources/local.ts';
 
 export interface Cut {
   id: string;
@@ -94,7 +95,7 @@ export class Library {
     if (!this.collections.length) this.collections = [{ id: uid(), name: 'Keepers', items: [] }];
     if (this.current === id) this.current = this.collections[0]!.id;
     this.save();
-    await this.sweep(c.items.flatMap((i) => i.cuts));
+    await this.sweep(c.items.flatMap((i) => i.cuts), c.items.map((i) => i.record));
   }
 
   holds(recordUid: string): boolean {
@@ -128,7 +129,7 @@ export class Library {
     if (!c || !item) return;
     c.items = c.items.filter((i) => i !== item);
     this.save();
-    await this.sweep(item.cuts);
+    await this.sweep(item.cuts, [item.record]);
   }
 
   async dropCut(collectionId: string, recordUid: string, cutId: string): Promise<void> {
@@ -153,9 +154,11 @@ export class Library {
     this.save();
   }
 
-  /** Delete the audio of dropped cuts, unless another cut still uses the same bytes. */
-  private async sweep(cuts: Cut[]): Promise<void> {
-    const used = new Set(this.collections.flatMap((c) => c.items.flatMap((i) => i.cuts.map((x) => x.sample))));
-    for (const c of cuts) if (!used.has(c.sample)) await this.samples.delete(c.sample).catch(() => {});
+  /** Delete the audio of dropped cuts, and of dropped records that were your own files, unless something still uses the same bytes. */
+  private async sweep(cuts: Cut[], records: DigRecord[] = []): Promise<void> {
+    const ids = (cs: Cut[], rs: DigRecord[]): string[] => [...cs.map((x) => x.sample), ...rs.flatMap((r) => localId(r.tracks?.[0]?.url) ?? [])];
+    const items = this.collections.flatMap((c) => c.items);
+    const used = new Set(ids(items.flatMap((i) => i.cuts), items.map((i) => i.record)));
+    for (const id of ids(cuts, records)) if (!used.has(id)) await this.samples.delete(id).catch(() => {});
   }
 }

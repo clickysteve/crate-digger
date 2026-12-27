@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { readZip } from '@slopfactory/core/export';
 import { readTags } from '../../src/audio/wavInfo.ts';
-import { archives, BY, PDM } from './mock.ts';
+import { archives, BY, PDM, wav } from './mock.ts';
 
 const dig = (p: Page) => p.locator('button.dig');
 const title = (p: Page) => p.locator('.card h3');
@@ -348,4 +348,54 @@ test('whatever starts a selected section, it loops or stops at its end', async (
   await page.locator('.flags').getByRole('button', { name: 'Loop', exact: true }).click();
   await expect.poll(async () => (await last()).loop).toBe(false);
   await expect(cut).toBeVisible({ timeout: 8000 });
+});
+
+test('a link opens from the box or from search, and the recording can be saved', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await page.keyboard.press('o');
+  const box = page.getByRole('dialog').getByRole('textbox');
+  await expect(box).toHaveValue('');
+  await box.fill('https://archive.org/details/four');
+  await page.keyboard.press('Enter');
+  await ready(page);
+  await expect(page.locator('.card')).toContainText('Open at Internet Archive');
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible();
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /^Save WAV/ }).click()]);
+  expect(d.suggestedFilename()).toMatch(/_archive\.wav$/);
+  expect((await readFile(await d.path())).length).toBeGreaterThan(300_000);
+  await page.getByRole('navigation').getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('searchbox').fill('archive.org/details/two');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.dug')).toHaveText('2 of 2 dug');
+  await ready(page);
+});
+
+test('a file of your own opens, is timed, and is still there after a reload', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await page.getByLabel('Open a sound file').setInputFiles({ name: 'my_break.wav', mimeType: 'audio/wav', buffer: await wav() });
+  await ready(page);
+  await expect(title(page)).toHaveText('my break');
+  // a cut drawn by hand, matching no passage, has its own tempo found
+  const wave = page.locator('.wave canvas');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  const b = (await wave.boundingBox())!;
+  await page.mouse.move(b.x + b.width * 0.03, b.y + b.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * 0.47, b.y + b.height * 0.6, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.chip[aria-pressed=true]')).toHaveCount(0);
+  await expect(page.locator('.lcd')).toContainText('120 BPM');
+  await page.getByRole('button', { name: 'Download WAV' }).click();
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Understood/ }).click()]);
+  expect(d.suggestedFilename()).toMatch(/^120bpm_my-break_file_/);
+  await page.keyboard.press('k');
+  await expect(page.locator('#toast')).toContainText('Kept in');
+  await page.reload();
+  await page.getByRole('button', { name: 'My crates' }).click();
+  await page.getByRole('button', { name: 'Listen to my break' }).click();
+  await page.getByRole('button', { name: /^On the deck/ }).click();
+  await ready(page);
+  await page.screenshot({ path: 'test-results/own.png' });
 });

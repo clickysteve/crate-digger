@@ -153,6 +153,8 @@ export interface Source {
   search(query: string, filters: Filters, page: number, ctx: SourceContext): Promise<SearchPage>;
   /** a handful of records from somewhere unexpected in this crate */
   dig(crate: Crate, filters: Filters, ctx: SourceContext): Promise<DigRecord[]>;
+  /** the recording at a web address of this archive's, or null when the address is somebody else's */
+  open?(url: URL, ctx: SourceContext): Promise<DigRecord> | null;
   /** find the playable files. Throws SourceError('unplayable') when there are none. */
   resolve(record: DigRecord, ctx: SourceContext): Promise<DigRecord>;
   /** the least rights trouble anything here can have, when that is not 'reuse' */

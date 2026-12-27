@@ -3,7 +3,9 @@ import type { AudioData } from '@slopfactory/core/dsp';
 import { RIGHTS_LABEL } from '../model/licence.ts';
 import type { CutSettings } from '../audio/fragment.ts';
 import { tagWav } from '../audio/wavInfo.ts';
-import type { DigRecord } from '../model/types.ts';
+import type { AudioFile, DigRecord } from '../model/types.ts';
+import { SourceError } from '../sources/http.ts';
+import { fetchAudio } from '../sources/local.ts';
 import { creditLine, wavTags } from './credits.ts';
 import type { Collection, Library } from './library.ts';
 
@@ -11,8 +13,26 @@ export async function cutToWav(audio: AudioData, r: DigRecord, cut: CutSettings,
   return tagWav(await encodeWav16(audio.channels, audio.sampleRate), wavTags(r, cut, offset));
 }
 
-export function download(name: string, bytes: Uint8Array<ArrayBuffer>, type: string): void {
-  const url = URL.createObjectURL(new Blob([bytes], { type }));
+/** Fetch the archive's own file, whole and untouched. */
+export async function fetchRecording(file: AudioFile, progress: (fraction: number) => void): Promise<Blob> {
+  const failed = (): SourceError => new SourceError('offline', 'The archive did not send the whole file. Try again, or get it from the recording’s own page.');
+  const res = await fetchAudio(file.url, { credentials: 'omit' }).catch(() => Promise.reject(failed()));
+  if (!res.ok || !res.body) throw new SourceError('unplayable', `The archive would not send this file (${res.status}).`);
+  const total = Number(res.headers.get('content-length')) || file.bytes || 0;
+  const reader = res.body.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => Promise.reject(failed()));
+    if (done) return new Blob(parts, { type: res.headers.get('content-type') ?? 'application/octet-stream' });
+    parts.push(value);
+    got += value.length;
+    if (total) progress(Math.min(1, got / total));
+  }
+}
+
+export function download(name: string, bytes: Uint8Array<ArrayBuffer> | Blob, type = ''): void {
+  const url = URL.createObjectURL(bytes instanceof Blob ? bytes : new Blob([bytes], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

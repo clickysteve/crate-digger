@@ -2,7 +2,7 @@
 import { WorkerTransformRunner, type AudioData } from '@slopfactory/core/dsp';
 import transformWorkerUrl from '@slopfactory/core/transform-worker.js?url';
 import type { Analysis, Passage } from '../audio/analyse.ts';
-import { analyseInBackground } from '../audio/analyser.ts';
+import { analyseInBackground, tempoInBackground } from '../audio/analyser.ts';
 import { cutLength, defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
 import { loadTrack, WHOLE_SECONDS, type Loaded } from '../audio/loader.ts';
 import { Deck } from '../audio/player.ts';
@@ -36,7 +36,7 @@ export interface OpenOptions {
   sound?: SoundId;
 }
 
-export type Change = 'record' | 'progress' | 'cut' | 'deck' | 'stems';
+export type Change = 'record' | 'progress' | 'cut' | 'deck' | 'stems' | 'tempo';
 
 function addUp(parts: AudioData[]): AudioData {
   if (parts.length === 1) return parts[0]!;
@@ -68,12 +68,16 @@ export class Station {
   stems: Stems | null = null;
   /** how far a split has got, while one is under way */
   splitting: Step | null = null;
+  /** beats per minute of the cut as recorded, before any pitching; null when it has no steady beat */
+  tempo: number | null = null;
   readonly deck = new Deck();
   onchange: (what: Change) => void = () => {};
 
   private abort: AbortController | null = null;
   private ahead: { uid: string; abort: AbortController; ready: Promise<Ready> } | null = null;
   private redo: ReturnType<typeof setTimeout> | null = null;
+  private timing: ReturnType<typeof setTimeout> | null = null;
+  private timed = '';
   private take = 0;
   private splitAbort: AbortController | null = null;
   /** what the lanes that are on add up to; the recording itself when they all are */
@@ -121,6 +125,7 @@ export class Station {
     this.mono = new Float32Array(0);
     this.passages = [];
     this.cut = defaultCut();
+    this.retime();
     this.busy = true;
     this.progress = 0;
     this.error = null;
@@ -144,6 +149,7 @@ export class Station {
       const { stems: _, ...whole } = o.cut ?? defaultCut();
       this.cut = o.cut ? repairCut(whole, d) : defaultCut(best?.start ?? 0, best?.end ?? Math.min(d, 8));
       this.cut = repairCut(this.cut, d);
+      this.retime();
       this.busy = false;
       this.onchange('record');
       // start on the interesting part, and stay in it
@@ -245,6 +251,7 @@ export class Station {
     this.cut = stems ? { ...rest, stems } : rest;
     this.mixed = stems ? addUp(stems.map((s) => this.stems![s])) : null;
     this.mono = toMono(this.source.channels);
+    this.retime();
     const key = stems?.join() ?? '';
     const known = this.found.get(key);
     this.passages = known?.passages ?? [];
@@ -280,6 +287,7 @@ export class Station {
       next.end = near(next.end);
     }
     this.cut = repairCut(next, duration);
+    this.retime();
     this.onchange('cut');
     if (this.deck.playing?.what === 'cut') {
       if (this.redo) clearTimeout(this.redo);
@@ -287,6 +295,33 @@ export class Station {
         if (this.deck.playing?.what === 'cut') void this.playCut();
       }, 140);
     }
+  }
+
+  /** Find the tempo of a cut from the lanes that are on, or from one stem alone. */
+  async tempoOf(cut: CutSettings, only?: Stem): Promise<number | null> {
+    if (!this.loaded || this.noAnalysis) return null;
+    const { channels, sampleRate } = only && this.stems ? this.stems[only] : this.source;
+    const [a, b] = [Math.round(cut.start * sampleRate), Math.round(cut.end * sampleRate)];
+    // a copy: what is sent to the worker is taken from here
+    return tempoInBackground(channels.map((c) => c.slice(a, b)), sampleRate).catch(() => null);
+  }
+
+  /** The cut or its lanes changed: once it settles, listen for its tempo. */
+  private retime(): void {
+    const { cut, loaded } = this;
+    const key = loaded ? `${cut.start}|${cut.end}|${cut.stems?.join() ?? ''}|${this.record?.uid}|${this.record?.track}|${loaded.offset}` : '';
+    if (key === this.timed) return;
+    this.timed = key;
+    this.tempo = null;
+    if (this.timing) clearTimeout(this.timing);
+    if (!loaded) return;
+    this.timing = setTimeout(() => {
+      void this.tempoOf(cut).then((bpm) => {
+        if (this.timed !== key) return;
+        this.tempo = bpm;
+        this.onchange('tempo');
+      });
+    }, 200);
   }
 
   /** The cut as it will be saved, from the lanes that are on or from one alone. */

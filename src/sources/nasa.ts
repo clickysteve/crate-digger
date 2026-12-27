@@ -31,9 +31,9 @@ interface Item {
 
 const PODCAST = /podcast|HWHAP|HWAP|^Ep[\s_#.]*\d+|houston we have/i;
 
-export function recordFromItem(i: Item, crate?: Crate): DigRecord | null {
+export function recordFromItem(i: Item, crate?: Crate, podcasts = false): DigRecord | null {
   const d = i.data[0];
-  if (!d || PODCAST.test(d.title) || PODCAST.test(d.nasa_id)) return null;
+  if (!d || (!podcasts && (PODCAST.test(d.title) || PODCAST.test(d.nasa_id)))) return null;
   return {
     uid: `nasa:${d.nasa_id}`,
     source: 'nasa',
@@ -91,6 +91,17 @@ export const nasa: Source = {
 
   async follow(lead, _filters, { signal, random }) {
     return shuffle((await find(lead.q, 0, signal)).items.flatMap((i) => recordFromItem(i) ?? []), random);
+  },
+
+  open(url, { signal }) {
+    const id = /^\/(?:details[/-]|audio\/)([^/]+?)(?:\.html)?(?:\/|$)/.exec(url.pathname)?.[1];
+    if (!/^images(-assets)?\.nasa\.gov$/.test(url.hostname) || !id) return null;
+    const p = new URLSearchParams({ nasa_id: decodeURIComponent(id), media_type: 'audio' });
+    return getJson<{ collection: { items: Item[] } }>(WHO, `https://images-api.nasa.gov/search?${p}`, signal).then((r) => {
+      const found = r.collection.items[0] && recordFromItem(r.collection.items[0], undefined, true);
+      if (!found) throw new SourceError('unplayable', 'NASA has no recording at that address.');
+      return found;
+    });
   },
 
   async resolve(record, { signal }) {

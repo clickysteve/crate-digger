@@ -5,6 +5,7 @@
 import { browserDecode, decodeSample, type DecodedSample } from '@slopfactory/core/sampler';
 import type { Track } from '../model/types.ts';
 import { isAbort, sizeOf, SourceError, withTimeout } from '../sources/http.ts';
+import { fetchAudio, localId } from '../sources/local.ts';
 import { averageBitrate, findFrames, frameAt, id3Length } from './mp3.ts';
 
 /** a recording up to this long is fetched whole */
@@ -63,11 +64,12 @@ export function planWindow(bytes: number, seconds: number, opts: { at?: number; 
 export async function read(url: string, opts: LoadOptions, range?: [number, number], enough = Infinity): Promise<{ bytes: Uint8Array; status: number }> {
   let res: Response;
   try {
-    res = await fetch(url, { signal: withTimeout(opts.signal, STALL), credentials: 'omit', ...(range ? { headers: { Range: `bytes=${range[0]}-${range[1]}` } } : {}) });
+    res = await fetchAudio(url, { signal: withTimeout(opts.signal, STALL), credentials: 'omit', ...(range ? { headers: { Range: `bytes=${range[0]}-${range[1]}` } } : {}) });
   } catch (e) {
     if (opts.signal?.aborted || isAbort(e)) throw e;
     throw new SourceError('offline', 'The archive’s audio server did not answer.');
   }
+  if (res.status === 410 && localId(url)) throw new SourceError('unplayable', 'This file is no longer in the browser. Open it again from your computer.');
   if (res.status === 429) throw new SourceError('limit', 'The archive is limiting downloads just now. Give it a minute.');
   if (res.status === 401 || res.status === 403) throw new SourceError('unplayable', 'The archive does not allow this recording to be fetched.');
   if (!res.ok) throw new SourceError('unplayable', `The audio could not be fetched (${res.status}).`);

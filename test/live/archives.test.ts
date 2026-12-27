@@ -1,7 +1,7 @@
 /** Asks the real archives. Run by hand (`npm run test:live`) when something seems to have changed. */
 import { expect, it } from 'vitest';
 import { DEFAULT_FILTERS } from '../../src/model/filters.ts';
-import { SOURCES } from '../../src/sources/registry.ts';
+import { recordFromLink, SOURCES } from '../../src/sources/registry.ts';
 
 // Freesound is left out: anonymous access is about ten searches a day, and the app needs them more
 for (const s of SOURCES.filter((x) => x.id !== 'freesound')) {
@@ -61,4 +61,17 @@ it.concurrent('BBC animals have pictures', async () => {
   const a = await s.art!(r, ctx);
   console.log(r.title, a);
   expect(a?.urls[0]).toMatch(/^https:/);
+}, 45_000);
+
+it.concurrent.each([['archive', 'BafflingSignals', 'https://archive.org/details/BafflingSignals/022.bafflingSignals.mp3'], ['bbc', '07027101', 'https://sound-effects.bbcrewind.co.uk/search?q=07027101']])('a link to %s opens', async (source, id, url) => {
+  const r = await recordFromLink(url, ctx);
+  expect(r).toMatchObject({ source, id });
+  expect(r.tracks![r.track]!.url).toMatch(/^https:/);
+  if (source === 'archive') expect(r.tracks![r.track]!.url).toContain('022.');
+}, 45_000);
+
+it.concurrent.each(['c-effects', 'n-launch'])('a page dug from %s opens again by its link', async (id) => {
+  const { s, c } = named(id);
+  const r = (await s.dig(c, some, ctx))[0]!;
+  expect((await recordFromLink(r.pageUrl, ctx)).uid).toBe(r.uid);
 }, 45_000);

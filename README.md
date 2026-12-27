@@ -20,15 +20,18 @@ where it lies. The right half is the back of the sleeve, printed in a colour tak
 | **Filters** | Source, length, year, rights, and *Heard 50 times or fewer*. *Listen for* a beat (in a range of tempos), single hits or held textures: records are fetched and listened to until one has it, so this kind of dig takes longer. |
 | **More like this** | Threads from the record on the deck: recorded nearby, by the same hand, on the same subject, from the same year. Pick one and the next dozen digs follow it. |
 | **Search** | Every archive at once, each reporting for itself. *Throw a dart* picks a word for you. |
+| **Open** | Paste the link of a recording at any of the five archives (here, or in Search), or open a sound file of your own, from the button or by dropping it on the page. Your files are never uploaded. *Keep record* stores a copy in this browser. Freesound links need your own API token. |
+| **Save** | The whole recording, as the archive has it: the MP3, and the lossless copy when there is one. |
 | **The record** | Click the grooves to drop the needle, drag along them to cut, click inside the cut to hear it from there, click the label to see the whole picture. |
 | **The good bits** | Up to a dozen passages found for you: rhythms (with a BPM), isolated hits, held textures, changes of character. |
 | **Cut** | Drag on the record or the straight waveform, then trim, fade, normalise, reverse, and pitch by tape speed or with the length kept. Click inside the cut to hear it from there, or outside it to run the recording on. Playback is what the export will be. |
+| **Tempo** | Any selection with a steady beat shows its BPM, found from the stems that are on, and it goes at the front of the file name. Single bars of a busy break can fool it, so check the number shown. |
 | **Split stems** | Takes the recording apart into drums, bass, vocals and the rest: four waveforms, one cut across them. Switch lanes off, solo one, or save any of them alone. Passages are found again in whatever is left on. |
-| **Download WAV** | 16-bit, named with BPM and source, with the credit, licence and origin written into the file's own tags. |
+| **Download WAV** | 16-bit, named with its tempo and source, with the credit, licence and origin written into the file's own tags. |
 | **Pads** | The cuts in the open crate on a sampler's grid, sixteen to a bank, one-shot or looped. Play them from the keyboard, or by touch. |
 | **My crates** | Keep records and cuts in named crates. Export one as a ZIP of WAVs with `CREDITS.txt` and `crate.json`. |
 
-Keys: `D` dig, `M` more like this, `←` `→` flip, `Space` play or stop, `C` cut, `L` loop, `X` split or join stems, `1`-`9` passages, `K` keep
+Keys: `D` dig, `M` more like this, `←` `→` flip, `Space` play or stop, `C` cut, `L` loop, `X` split or join stems, `O` open a link, `1`-`9` passages, `K` keep
 record, `S` keep cut, `W` download. On the Pads page, `1`-`4`, `Q`-`R`, `A`-`F` and `Z`-`V` are pads.
 
 Crates live in your browser and nowhere else. Clearing site data deletes them; export what matters.

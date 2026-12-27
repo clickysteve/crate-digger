@@ -229,6 +229,19 @@ export const commons: Source = {
     return filed(pick(c.fallback, random), ctx, c);
   },
 
+  open(url, { signal }) {
+    if (!/(^|\.)(wikimedia|wikipedia)\.org$/.test(url.hostname)) return null;
+    // a file's page on any wiki, or the file itself, or the MP3 made from it
+    const path = decodeURIComponent(url.pathname + url.hash);
+    const name = /(?:^|\/)File:([^#]+)/.exec(path)?.[1] ?? /^\/wikipedia\/commons\/(?:transcoded\/)?\w\/\w\w\/([^/]+)/.exec(path)?.[1];
+    if (!name) return null;
+    return call({ titles: `File:${name}`, redirects: '1' }, signal).then((r) => {
+      const found = records(r)[0];
+      if (!found) throw new SourceError('unplayable', 'Commons has no sound file at that address.');
+      return found;
+    });
+  },
+
   async resolve(record) {
     if (!record.tracks?.length) throw new SourceError('unplayable', 'This file cannot be played here.');
     return record;

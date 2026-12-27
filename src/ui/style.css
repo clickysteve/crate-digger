@@ -170,6 +170,8 @@ summary { font-weight: 700; font-size: 17px; line-height: 28px; cursor: pointer;
 .dividers button[aria-pressed='true'] { font-weight: 800; }
 .filters { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .filters select { field-sizing: content; }
+.open-own { display: flex; align-items: baseline; gap: 0 14px; margin-top: 2px; }
+.open-own h3 { margin-right: 0; }
 .history { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .history > button { font-size: 24px; }
 .dug { margin-left: auto; white-space: nowrap; }
@@ -251,6 +253,7 @@ body[data-view='pads'] :is(.bar, footer p) { display: none; }
 
 /* ------------------------------------------------------------ over the top */
 dialog { max-width: min(92vw, 460px); padding: 22px; border: 0; border-top: 6px solid var(--accent); color: var(--ink); background: var(--paper); }
+body.dropping::after { content: 'Drop it to open it'; position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; color: var(--paper); background: rgb(20 19 15 / 0.8); font-size: 48px; font-weight: 800; pointer-events: none; }
 dialog::backdrop { background: rgb(20 19 15 / 0.72); }
 .ask h2 { margin-bottom: 8px; font-size: 32px; font-weight: 800; line-height: 1; }
 .ask p { margin-bottom: 14px; }

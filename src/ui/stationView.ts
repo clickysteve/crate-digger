@@ -5,7 +5,8 @@ import type { Station } from '../app/station.ts';
 import type { Library } from '../app/library.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
 import { categoryLabel } from '../model/categories.ts';
-import type { Lead } from '../model/types.ts';
+import type { AudioFile, Lead } from '../model/types.ts';
+import { isOwnFile } from '../sources/files.ts';
 import { byline, stamp } from './bits.ts';
 import { h, link, toast } from './dom.ts';
 import { Waveform } from './waveform.ts';
@@ -17,6 +18,8 @@ export interface StationActions {
   keepCut(): void;
   /** all that is heard, or one stem alone */
   downloadCut(only?: Stem): void;
+  /** the whole recording, as the archive has it */
+  saveRecording(file: AudioFile, progress: (fraction: number) => void): Promise<void>;
   /** start splitting, or stop */
   split(): void;
   /** threads from this record to others */
@@ -123,6 +126,19 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   const idle = h('div', { class: 'idle' }, h('p', { class: 'title' }, 'Something you have never heard'), h('p', {}, 'Real recordings from public archives, in no particular order. Press Dig and one will turn up, with the needle already on the part that sounds most interesting.'));
   const el = h('section', { class: 'station', id: 'station', 'aria-label': 'On the deck' }, idle, card, deckArea);
 
+  /** One button for each copy the archive has. */
+  function saver(f: AudioFile): HTMLElement {
+    const label = `Save ${f.format.toUpperCase()} ${mb(f.bytes)}`.trim();
+    const b = h('button', { disabled: st.record?.licence.rights === 'audition', title: 'Download the whole recording, just as the archive has it', onclick: async () => {
+      b.disabled = true;
+      b.textContent = 'Saving…';
+      await act.saveRecording(f, (x) => (b.textContent = `Saving ${Math.round(x * 100)}%`));
+      b.disabled = false;
+      b.textContent = label;
+    } }, label);
+    return b;
+  }
+
   function drawCard(): void {
     const r = st.record;
     idle.hidden = !!r;
@@ -135,7 +151,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
     card.replaceChildren(
       h('h3', { class: `title ${n > 90 ? 'tiny' : n > 48 ? 'small' : n > 26 ? 'mid' : ''}`, title: r.title }, r.title),
       h('p', { class: 'by', hidden: byline(r) === sourceName(r) }, byline(r)),
-      h('p', { class: 'facts' }, facts.filter(Boolean).join('. '), '. ', link(r.pageUrl, `Open at ${sourceName(r)} ↗`)),
+      h('p', { class: 'facts' }, facts.filter(Boolean).join('. '), '. ', r.pageUrl ? link(r.pageUrl, `Open at ${sourceName(r)} ↗`) : null),
       h(
         'div',
         { class: 'card-rights' },
@@ -147,7 +163,8 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
         'div',
         { class: 'card-more' },
         keepRecord,
-        more,
+        isOwnFile(r) ? null : more,
+        ...(track && !isOwnFile(r) ? [saver(track), track.lossless ? saver(track.lossless) : null] : []),
         r.tracks && r.tracks.length > 1
           ? h('label', { class: 'field inline' }, h('span', {}, `Track (${r.tracks.length})`), h('select', { onchange: (e: Event) => act.reopen({ track: Number((e.target as HTMLSelectElement).value) }) }, r.tracks.map((t, i) => h('option', { value: String(i), selected: i === r.track }, `${i + 1}. ${t.name}${t.duration ? ` (${clock(t.duration)})` : ''}`))))
           : null,
@@ -226,7 +243,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
       r.solo.setAttribute('aria-pressed', String(alone(r.s)));
       r.wav.disabled = !ready || locked;
     }
-    const bpm = st.passageOfCut()?.bpm;
+    const bpm = st.passageOfCut()?.bpm ?? st.tempo;
     lcd.textContent = ready ? `${seconds(st.cut.start)} → ${seconds(st.cut.end)}   ${seconds(cutLength(st.cut))}${bpm ? `   ${Math.round(st.cut.pitchMode === 'tape' ? bpm * 2 ** (st.cut.pitch / 12) : bpm)} BPM` : ''}` : '--';
     status.textContent = st.error ?? (st.busy ? (st.progress >= 1 ? 'Listening for the good bits…' : st.progress > 0 ? `Fetching ${Math.round(st.progress * 100)}%` : 'Reaching the archive…') : st.loaded ? `${st.loaded.format.toUpperCase()} · ${(st.loaded.audio.sampleRate / 1000).toFixed(1)} kHz ${st.loaded.audio.channels.length === 1 ? 'mono' : 'stereo'}` : '');
     el.classList.toggle('busy', st.busy);
@@ -249,7 +266,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
       }
       if (what === 'cut' || (what === 'stems' && !st.splitting)) drawChips();
       sync();
-      if (what !== 'progress') wave.draw();
+      if (what !== 'progress' && what !== 'tempo') wave.draw();
     },
     more: () => void pull(),
     /** something changed in My Crates */

@@ -1,7 +1,7 @@
 import './ui/style.css';
-import { cutFileName, sourceName } from './app/credits.ts';
+import { cutFileName, recordingFileName, sourceName } from './app/credits.ts';
 import { Digger } from './app/digger.ts';
-import { crateZip, cutToWav, download } from './app/exporter.ts';
+import { crateZip, cutToWav, download, fetchRecording } from './app/exporter.ts';
 import { Library, type Cut } from './app/library.ts';
 import { picture, pictureNow, kindPalette, type Picture } from './app/artwork.ts';
 import { Station, type OpenOptions } from './app/station.ts';
@@ -10,9 +10,11 @@ import { DEFAULT_FILTERS, ERAS, LENGTHS, RARE, SOUNDS } from './model/filters.ts
 import { Sifter, type Found } from './app/sifter.ts';
 import { Pads } from './audio/pads.ts';
 import { allows } from './model/licence.ts';
-import type { DigRecord, Filters, Lead } from './model/types.ts';
+import type { AudioFile, DigRecord, Filters, Lead } from './model/types.ts';
 import { isAbort } from './sources/http.ts';
-import { sourceById, SOURCES } from './sources/registry.ts';
+import { ACCEPT, isOwnFile, keepFile, recordFromFile } from './sources/files.ts';
+import { useStore } from './sources/local.ts';
+import { recordFromLink, sourceById, SOURCES } from './sources/registry.ts';
 import { haveModel } from './stems/splitter.ts';
 import type { Stem } from './stems/stems.ts';
 import { cratesView } from './ui/cratesView.ts';
@@ -37,6 +39,7 @@ function savedFilters(): Filters {
 }
 
 const lib = new Library(localStorage);
+useStore(lib.samples);
 const station = new Station();
 let filters = savedFilters();
 const digger = new Digger(SOURCES, filters);
@@ -105,12 +108,14 @@ const dig = digView(filterBar(false), {
     setFilters({ category });
     void doDig();
   },
+  openLink: (text) => void openLink(text),
+  pickFile: () => picker.click(),
   unfollow: () => {
     thread = null;
     void doDig();
   },
 });
-const search = searchView(filterBar(true), { sources: SOURCES, filters: () => filters, current: () => station.record?.uid, open: (r) => void put(r, { at: 0, play: true }) });
+const search = searchView(filterBar(true), { sources: SOURCES, filters: () => filters, current: () => station.record?.uid, open: (r) => void put(r, { at: 0, play: true }), openLink: (text) => void openLink(text) });
 const crates = cratesView(lib, {
   current: () => station.record?.uid,
   open: (r, cut) => void put(r, cut ? { offset: cut.offset, cut: cut.settings, play: true } : { at: 0, play: true }),
@@ -118,13 +123,69 @@ const crates = cratesView(lib, {
   downloadCut: (c) => void downloadKept(c),
 });
 const sources = sourcesView(SOURCES);
-const deck = stationView(station, lib, { keepRecord, keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), split: () => void splitOrStop(), reopen, leads, follow: (l) => void follow(l) });
+const deck = stationView(station, lib, { keepRecord: () => void keepRecord(), keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), saveRecording, split: () => void splitOrStop(), reopen, leads, follow: (l) => void follow(l) });
 const pads = new Pads(station.deck, lib.samples);
 const padBoard = padsView(lib, pads);
 let view = 'dig';
 
 function drawDig(): void {
   dig.update({ trail: trail.map((d) => d.record), filters, busy: digging, pos, heard: digging && !thread ? sifter.heard : 0, thread: thread && { label: thread.label, left: thread.left.length } });
+}
+
+/** Find something chosen by hand and put it on, ahead of any dig still under way. */
+async function openOwn(find: () => Promise<DigRecord>): Promise<void> {
+  const mine = ++press;
+  digging = false;
+  drawDig();
+  void station.deck.wake();
+  try {
+    const record = await find();
+    if (mine !== press) return;
+    trail.push({ record, at: 0 });
+    pos = trail.length - 1;
+    show('dig');
+    drawDig();
+    if (await put(record, { at: 0, play: true })) remember();
+  } catch (e) {
+    if (mine === press) toast((e as Error).message, true);
+  }
+}
+
+function openLink(text: string): Promise<void> {
+  toast('Looking it up…');
+  return openOwn(() => recordFromLink(text, { random: Math.random }));
+}
+
+const picker = h('input', { type: 'file', accept: ACCEPT, hidden: true, 'aria-label': 'Open a sound file', onchange: () => {
+  const file = picker.files?.[0];
+  picker.value = '';
+  if (file) void openOwn(() => recordFromFile(file));
+} });
+const carriesFile = (e: DragEvent): boolean => !!e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', (e) => {
+  if (!carriesFile(e)) return;
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+addEventListener('dragleave', (e) => !e.relatedTarget && document.body.classList.remove('dropping'));
+addEventListener('drop', (e) => {
+  document.body.classList.remove('dropping');
+  if (!carriesFile(e)) return;
+  e.preventDefault();
+  const file = e.dataTransfer!.files[0];
+  if (file) void openOwn(() => recordFromFile(file));
+});
+
+async function saveRecording(file: AudioFile, progress: (fraction: number) => void): Promise<void> {
+  const { record } = station;
+  if (!record || !(await mayExport(record))) return;
+  try {
+    const name = recordingFileName(record, file.format);
+    download(name, await fetchRecording(file, progress));
+    toast(`Saved ${name}.`);
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
 }
 
 async function put(r: DigRecord, o: OpenOptions): Promise<boolean> {
@@ -281,10 +342,17 @@ function reopen(o: { at?: number; offset?: number; track?: number; hifi?: boolea
   else void put(r, { ...o, play: true }).then((ok) => ok && remember());
 }
 
-function keepRecord(): void {
-  if (!station.record) return;
-  if (lib.crate.items.some((i) => i.record.uid === station.record!.uid)) return toast(`Already in “${lib.crate.name}”.`);
-  lib.keep(station.record);
+async function keepRecord(): Promise<void> {
+  const { record } = station;
+  if (!record) return;
+  if (lib.crate.items.some((i) => i.record.uid === record.uid)) return toast(`Already in “${lib.crate.name}”.`);
+  try {
+    // a file of your own has no archive to come back to, so its audio is kept too
+    await keepFile(record, lib.samples);
+  } catch (e) {
+    return toast(`The file could not be kept: ${(e as Error).message}`, true);
+  }
+  lib.keep(record);
   toast(`Kept in “${lib.crate.name}”.`);
 }
 
@@ -296,7 +364,7 @@ async function mayExport(r: DigRecord): Promise<boolean> {
     return false;
   }
   if (r.licence.rights !== 'check' || checked.has(r.uid)) return true;
-  const ok = await ask({ title: 'Check first', text: `${r.licence.note ?? ''} Look into it at ${sourceName(r)} before you release anything made with it.`, ok: 'Understood, save it' });
+  const ok = await ask({ title: 'Check first', text: `${r.licence.note ?? ''} ${isOwnFile(r) ? 'Find out' : `Look into it at ${sourceName(r)}`} before you release anything made with it.`, ok: 'Understood, save it' });
   if (ok) checked.add(r.uid);
   return !!ok;
 }
@@ -306,8 +374,10 @@ async function makeCut(only?: Stem): Promise<{ name: string; wav: Uint8Array<Arr
   if (!record || !loaded || !(await mayExport(record))) return null;
   // settings are read once, so a slider moved meanwhile cannot make the tag disagree with the sound
   const settings = { ...cut, ...(only ? { stems: [only] } : {}) };
-  const bpm = station.passageOfCut()?.bpm;
-  const audio = await station.render(only);
+  const passage = station.passageOfCut()?.bpm;
+  // a stem on its own is asked first; a bass line or a voice may keep no time that can be heard
+  const [audio, alone, all] = await Promise.all([station.render(only), only ? station.tempoOf(settings, only) : null, passage ?? station.tempoOf(settings)]);
+  const bpm = alone ?? all ?? undefined;
   return { name: cutFileName(record, settings, loaded.offset, bpm), wav: await cutToWav(audio, record, settings, loaded.offset), length: audio.channels[0]!.length / audio.sampleRate, record, offset: loaded.offset };
 }
 
@@ -327,6 +397,7 @@ async function keepCut(): Promise<void> {
     const settings = { ...station.cut };
     const c = await makeCut();
     if (!c) return;
+    await keepFile(c.record, lib.samples);
     await lib.keepCut(c.record, { name: c.name, settings, offset: c.offset, length: c.length }, c.wav);
     toast(`Cut kept in “${lib.crate.name}”.`);
   } catch (e) {
@@ -399,7 +470,7 @@ function print(p: Picture | null, inks = p?.palette): void {
   shown = p;
   record.show(p);
   if (inks) for (const [k, v] of [['--accent', inks.accent], ['--paper', inks.paper]] as const) document.documentElement.style.setProperty(k, v);
-  credit.replaceChildren(...(p ? [p.art ? link(p.art.page, `${p.art.caption} ↗`) : h('span', {}, 'No picture in the archive, so this sleeve was drawn here')] : []));
+  credit.replaceChildren(...(p ? [p.art ? link(p.art.page, `${p.art.caption} ↗`) : h('span', {}, 'No picture came with this, so its sleeve was drawn here')] : []));
 }
 
 async function dress(): Promise<void> {
@@ -430,6 +501,7 @@ async function blankSleeve(): Promise<void> {
 
 const onDeck = h('button', { class: 'on-deck', onclick: () => show('dig') });
 
+document.body.append(picker);
 document.querySelector('#app')!.append(
   h('div', { class: 'cover' }, record.el, credit, deck.status),
   h(
@@ -437,7 +509,7 @@ document.querySelector('#app')!.append(
     { class: 'column' },
     h('header', {}, h('h1', {}, 'Crate Digger'), h('nav', {}, tabs), h('label', { class: 'volume' }, h('span', {}, 'Vol'), volume)),
     h('main', {}, VIEWS.map((v) => v.el)),
-    h('footer', {}, h('p', {}, 'Keys: D dig, M more like this, ← → flip, Space play or stop, C cut, L loop, X split stems, 1-9 good bits, K keep record, S keep cut, W download'), h('a', { href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
+    h('footer', {}, h('p', {}, 'Keys: D dig, M more like this, ← → flip, Space play or stop, C cut, L loop, X split stems, 1-9 good bits, O open a link, K keep record, S keep cut, W download'), h('a', { href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
     h('div', { class: 'bar' }, onDeck, dig.button, deck.transport),
   ),
 );
@@ -484,7 +556,12 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'l') station.setLoop(!station.loop);
   else if (k === 'x') splitOrStop();
   else if (k === 'm') deck.more();
-  else if (k === 'k') keepRecord();
+  else if (k === 'k') void keepRecord();
+  else if (k === 'o') {
+    // or the O would be typed into the box it opens
+    e.preventDefault();
+    dig.askLink();
+  }
   else if (k === 's') void keepCut();
   else if (k === 'w') void downloadCut();
   else if (/^[1-9]$/.test(k)) deck.selectPassage(Number(k) - 1);

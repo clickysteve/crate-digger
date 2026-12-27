@@ -5,6 +5,7 @@ import type { WavTags } from '../audio/wavInfo.ts';
 import { RIGHTS_LABEL } from '../model/licence.ts';
 import type { DigRecord } from '../model/types.ts';
 import { stemsLabel } from '../stems/stems.ts';
+import { isOwnFile } from '../sources/files.ts';
 import { sourceById } from '../sources/registry.ts';
 
 export const clock = (s: number): string => {
@@ -32,8 +33,10 @@ export function changesMade(c: CutSettings): string {
 
 /** Title, author, source, licence: what Creative Commons asks a credit to say. */
 export function creditLine(r: DigRecord, cut?: CutSettings): string {
+  const changes = cut ? ` Changes: ${changesMade(cut)}.` : '';
+  if (isOwnFile(r)) return `“${r.title}”, from a file opened on this computer. ${r.licence.label}.${changes}`;
   const year = r.date?.slice(0, 4);
-  return `“${r.title}”${trackName(r)} by ${r.creator}${year ? ` (${year})` : ''}, via ${sourceName(r)}. ${r.licence.label}${r.licence.url ? ` (${r.licence.url})` : ''}. ${r.pageUrl}${cut ? ` Changes: ${changesMade(cut)}.` : ''}`;
+  return `“${r.title}”${trackName(r)} by ${r.creator}${year ? ` (${year})` : ''}, via ${sourceName(r)}. ${r.licence.label}${r.licence.url ? ` (${r.licence.url})` : ''}. ${r.pageUrl}${changes}`;
 }
 
 export function wavTags(r: DigRecord, cut: CutSettings, offset: number): WavTags {
@@ -46,6 +49,12 @@ export function wavTags(r: DigRecord, cut: CutSettings, offset: number): WavTags
     comment: `${creditLine(r, cut)}${conditions} From ${clock(offset + cut.start)}. Dug with CRATE DIGGER.`,
     ...(r.date ? { date: r.date } : {}),
   };
+}
+
+/** A whole recording, saved as it was published. */
+export function recordingFileName(r: DigRecord, format: string): string {
+  const t = r.tracks && r.tracks.length > 1 ? r.tracks[r.track]?.name : undefined;
+  return fileName([slug(r.title, 48) || slug(r.id, 48) || 'recording', t && t !== r.title ? slug(t, 36) : '', r.source], format);
 }
 
 export function cutFileName(r: DigRecord, cut: CutSettings, offset: number, bpm?: number): string {
