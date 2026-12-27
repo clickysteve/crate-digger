@@ -12,6 +12,8 @@ export interface DigActions {
   /** straight to one already dug */
   goto(index: number): void;
   divider(c: CategoryId | 'any'): void;
+  /** back to digging anywhere */
+  unfollow(): void;
 }
 
 export function digView(filterBar: HTMLElement, act: DigActions) {
@@ -26,19 +28,23 @@ export function digView(filterBar: HTMLElement, act: DigActions) {
   const dividers = h('div', { class: 'dividers', role: 'group', 'aria-label': 'Dig in' }, tabs.map((t) => t.b));
   const strip = h('ol', { class: 'trail', 'aria-label': 'Dug this visit' });
   const history = h('div', { class: 'history' }, back, strip, forward, note);
-  const el = h('section', { class: 'dig-in', 'aria-label': 'Where to dig' }, history, h('h3', {}, 'Dig in'), dividers, filterBar);
+  const threadText = h('span', {});
+  const thread = h('p', { class: 'thread', hidden: true }, threadText, h('button', { onclick: () => act.unfollow() }, 'Dig anywhere'));
+  const el = h('section', { class: 'dig-in', 'aria-label': 'Where to dig' }, history, thread, h('h3', {}, 'Dig in'), dividers, filterBar);
   let drawn = '';
 
   return {
     el,
     button,
-    update(s: { trail: DigRecord[]; filters: Filters; busy: boolean; pos: number }): void {
+    update(s: { trail: DigRecord[]; filters: Filters; busy: boolean; pos: number; heard: number; thread: { label: string; left: number } | null }): void {
+      thread.hidden = !s.thread;
+      if (s.thread) threadText.textContent = `Following ${s.thread.label}, ${s.thread.left || 'no'} more to dig. `;
       const count = s.trail.length;
       history.hidden = !count;
       note.textContent = count ? `${s.pos + 1} of ${count} dug` : '';
       back.disabled = s.pos <= 0;
       button.classList.toggle('busy', s.busy);
-      button.querySelector('span')!.textContent = s.busy ? 'Digging… again to skip' : '';
+      button.querySelector('span')!.textContent = s.busy ? (s.heard ? `Listened to ${s.heard} so far…` : 'Digging… again to skip') : '';
       const from = Math.max(0, Math.min(s.pos - 5, count - 9));
       const key = `${s.trail.map((r) => r.uid + (pictureNow(r) ? '+' : '')).join()}|${s.pos}`;
       if (key !== drawn)

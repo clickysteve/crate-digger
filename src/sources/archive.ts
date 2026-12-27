@@ -8,9 +8,10 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl, weighUploaderClaim } from '../model/licence.ts';
-import type { Art, Crate, DigRecord, RightsFilter, Source, Track } from '../model/types.ts';
+import { eraYears, RARE, yearOf } from '../model/filters.ts';
+import type { Art, Crate, DigRecord, Filters, Lead, Licence, RightsFilter, Source, SourceContext, Track } from '../model/types.ts';
 import { photoNear } from './commons.ts';
-import { getJson, one, orAbort, parseDuration, pick, plainText, shuffle, SourceError } from './http.ts';
+import { getJson, keyWords, one, orAbort, parseDuration, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Internet Archive';
 const API = 'https://archive.org/advancedsearch.php';
@@ -20,30 +21,47 @@ const REUSE = '(licenseurl:*publicdomain* OR licenseurl:*licenses\\/by\\/* OR li
 const SOME = '(licenseurl:*publicdomain* OR licenseurl:*licenses\\/by\\/* OR licenseurl:*licenses\\/by-sa\\/* OR licenseurl:*licenses\\/by-nc\\/* OR licenseurl:*licenses\\/by-nc-sa\\/*)';
 const rightsQuery = (r: RightsFilter): string => (r === 'reuse' ? ` AND ${REUSE}` : r === 'some' ? ` AND ${SOME}` : '');
 
+/** The filters the archive can apply for itself. */
+const narrow = (f: Filters): string => {
+  const [from, to] = eraYears(f.era);
+  return `${rightsQuery(f.rights)}${f.era === 'any' ? '' : ` AND year:[${from} TO ${to}]`}${f.heard === 'rare' ? ` AND downloads:[0 TO ${RARE}]` : ''}`;
+};
+
+const AUDIO = 'mediatype:audio';
+/** Prelinger's films come with their soundtracks as MP3s; hardly any other film there does. (A wildcard on the identifier takes 15 seconds.) */
+const FILMS = '(mediatype:movies AND collection:prelinger AND -sound:(silent OR Si) AND -title:"home movie" AND -title:"home movies")';
+
 interface IaCrate extends Crate {
   q: string;
+  /** what kind of item, when not audio */
+  media?: string;
 }
 
 const CRATES: IaCrate[] = [
   // before 1926 the US copyright in the recording has run out, so the public-domain claims hold up
-  { id: 'early-78s', label: '78s before 1926', category: 'shellac', weight: 2, rights: 'reuse', q: 'collection:78rpm AND year:[1890 TO 1925]' },
-  { id: 'cylinders', label: 'Phonograph cylinders', category: 'shellac', rights: 'reuse', q: 'subject:("wax cylinder" OR cylinder OR phonograph) AND year:[1880 TO 1925]' },
+  { id: 'early-78s', label: '78s before 1926', category: 'shellac', weight: 2, rights: 'reuse', years: [1890, 1925], q: 'collection:78rpm AND year:[1890 TO 1925]' },
+  { id: 'cylinders', label: 'Phonograph cylinders', category: 'shellac', rights: 'reuse', years: [1880, 1925], q: 'subject:("wax cylinder" OR cylinder OR phonograph) AND year:[1880 TO 1925]' },
   { id: 'later-78s', label: 'Unsorted 78s', category: 'shellac', rights: 'some', q: 'collection:78rpm' },
-  { id: 'aporee', label: 'Radio Aporee sound map', category: 'field', weight: 3, rights: 'reuse', q: 'collection:radio-aporee-maps' },
+  { id: 'aporee', label: 'Radio Aporee sound map', category: 'field', weight: 3, rights: 'reuse', years: [2000, 9999], q: 'collection:radio-aporee-maps' },
   { id: 'fieldrec', label: 'Stray field recordings', category: 'field', rights: 'reuse', q: 'subject:("field recording" OR "field recordings" OR soundscape) AND NOT collection:radio-aporee-maps' },
   { id: 'shortwave', label: 'Shortwave logs', category: 'airwaves', weight: 1.5, rights: 'some', q: 'subject:(shortwave OR "ham radio" OR "utility station")' },
   { id: 'numbers', label: 'Numbers stations', category: 'airwaves', rights: 'any', q: 'subject:"numbers station"' },
   { id: 'oldradio', label: 'Old radio', category: 'airwaves', weight: 0.6, rights: 'some', q: 'collection:oldtimeradio' },
   { id: 'vlf', label: 'Natural radio', category: 'space', rights: 'some', q: 'subject:(vlf OR "natural radio" OR sferics OR sonification OR "radio astronomy")' },
-  { id: 'missions', label: 'Mission tapes', category: 'space', rights: 'any', q: 'creator:NASA AND NOT title:podcast AND year:[1958 TO 1995]' },
+  { id: 'missions', label: 'Mission tapes', category: 'space', rights: 'any', years: [1958, 1995], q: 'creator:NASA AND NOT title:podcast AND year:[1958 TO 1995]' },
   { id: 'sfx', label: 'Sound effects', category: 'effects', rights: 'some', q: '(title:"sound effects" OR subject:("sound effects" OR foley OR "found sound"))' },
   { id: 'audio-letters', label: 'Found tapes & audio letters', category: 'voices', rights: 'some', q: 'subject:("audio letter" OR "answering machine" OR dictaphone OR "home recording" OR "wire recording" OR "found tape" OR "flexi disc")' },
-  { id: 'talk', label: 'Oral history & lectures', category: 'voices', rights: 'some', q: 'subject:("oral history" OR lecture OR speech OR "spoken word") AND year:[1900 TO 1985]' },
+  { id: 'talk', label: 'Oral history & lectures', category: 'voices', rights: 'some', years: [1900, 1985], q: 'subject:("oral history" OR lecture OR speech OR "spoken word") AND year:[1900 TO 1985]' },
   { id: 'netlabels', label: 'Netlabels', category: 'experimental', weight: 2, rights: 'reuse', q: 'collection:netlabels' },
   { id: 'noise', label: 'Drone, noise & concrète', category: 'experimental', weight: 1.5, rights: 'reuse', q: 'collection:netlabels AND subject:(noise OR drone OR "musique concrete" OR electroacoustic OR "dark ambient" OR lowercase)' },
   { id: 'cassettes', label: 'Cassettes', category: 'experimental', rights: 'some', q: 'subject:(cassette OR "reel to reel" OR "4-track")' },
   { id: 'bent', label: 'Bent circuits & modulars', category: 'instruments', weight: 0.7, rights: 'reuse', q: 'subject:(theremin OR "circuit bent" OR "circuit bending" OR "modular synthesizer" OR "prepared piano")' },
   { id: 'bells', label: 'Bells & boxes', category: 'instruments', rights: 'some', q: 'subject:(bells OR carillon OR "music box" OR "barrel organ" OR "street organ" OR gamelan OR gong)' },
+  // recent uploads under these words are mostly machine-made
+  { id: 'percussion', label: 'Drums & percussion', category: 'instruments', rights: 'reuse', years: [1890, 2022], q: 'subject:(percussion OR taiko OR "drum solo" OR "drum loops" OR "drum machine" OR breakbeat) AND -subject:podcast AND year:[1890 TO 2022]' },
+  { id: 'folk', label: 'Folk & traditional', category: 'instruments', rights: 'reuse', years: [1890, 2022], q: 'subject:("folk music" OR "traditional music" OR ethnomusicology OR ethnographic) AND -subject:(podcast OR radio) AND year:[1890 TO 2022]' },
+  { id: 'films', label: 'Prelinger films', category: 'films', weight: 3, rights: 'reuse', years: [1903, 1985], media: FILMS, q: '' },
+  { id: 'adverts', label: 'Adverts & industry films', category: 'films', weight: 1.5, rights: 'reuse', years: [1920, 1985], media: FILMS, q: 'subject:(advertising OR commercials OR industry OR manufacturing OR automobiles OR consumerism)' },
 ];
 
 /** Different orderings reach different 10,000-item stretches of the same crate. */
@@ -77,6 +95,7 @@ export function recordFromDoc(d: Doc, crate?: Crate): DigRecord {
   const year = Number(one(d.year) || one(d.date).slice(0, 4)) || undefined;
   const title = plainText(one(d.title)) || d.identifier;
   const aporee = collections.includes('radio-aporee-maps');
+  const film = collections.includes('prelinger');
   const place = aporee ? title.split(' - ')[0] : undefined;
   return {
     uid: `archive:${d.identifier}`,
@@ -87,16 +106,22 @@ export function recordFromDoc(d: Doc, crate?: Crate): DigRecord {
     ...(year ? { date: one(d.date).slice(0, 10).replace(/-01-01$/, '') || String(year) } : {}),
     ...(place ? { place } : {}),
     description: plainText(list(d.description).join(' ')).slice(0, 600),
-    category: crate?.category ?? guessCategory(`${collections.includes('78rpm') ? '78rpm ' : ''}${aporee ? 'field recording ' : ''}${title} ${subjects.join(' ')}`),
-    licence: weighUploaderClaim(licenceFromUrl(one(d.licenseurl)), { ownWork: collections.some((c) => OWN_WORK.includes(c)), ...(year ? { year } : {}) }),
+    category: crate?.category ?? (film ? 'films' : guessCategory(`${collections.includes('78rpm') ? '78rpm ' : ''}${aporee ? 'field recording ' : ''}${title} ${subjects.join(' ')}`)),
+    licence: film ? filmLicence(one(d.licenseurl)) : weighUploaderClaim(licenceFromUrl(one(d.licenseurl)), { ownWork: collections.some((c) => OWN_WORK.includes(c)), ...(year ? { year } : {}) }),
     pageUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
     ...(typeof d.downloads === 'number' ? { plays: d.downloads } : {}),
     track: 0,
   };
 }
 
+/** Prelinger is a collector who checked, not a passing uploader, so its public-domain mark is taken as given. */
+function filmLicence(url: string): Licence {
+  const l = licenceFromUrl(url);
+  return l.rights === 'reuse' && !l.conditions.length ? { ...l, note: 'The Prelinger Archives, which collected this film, marks it public domain. Music used in it, and people heard in it, can still have rights of their own.' } : l;
+}
+
 async function query(q: string, page: number, rows: number, sort: string | null, signal?: AbortSignal) {
-  const p = new URLSearchParams({ q: `mediatype:audio AND ${q}`, rows: String(rows), page: String(page), output: 'json' });
+  const p = new URLSearchParams({ q, rows: String(rows), page: String(page), output: 'json' });
   for (const f of FIELDS) p.append('fl[]', f);
   if (sort) p.append('sort[]', sort);
   const r = await getJson<SearchResponse>(WHO, `${API}?${p}`, signal);
@@ -172,14 +197,16 @@ export function artFromFiles(identifier: string, files: IaFile[], track = ''): A
   // the archive draws a waveform (PNG) and a spectrogram for every sound file
   const drawn = (f: IaFile): boolean => /spectrogram/i.test(f.name + (f.format ?? '')) || (f.source === 'derivative' && f.format === 'PNG');
   const mine = stem(track.split('/').pop() ?? '').toLowerCase();
+  // stills from a video come last, and the moving GIF made of them after that: it opens on black
   const score = (f: IaFile): number => {
     const n = f.name.toLowerCase();
-    return (/cover|front|folder|label|sleeve|album|itemimage/.test(n) ? 4 : 0) - (/back|inlay|tray|booklet|inside/.test(n) ? 3 : 0) + (mine.length > 3 && n.split('/').pop()!.startsWith(mine) ? 6 : 0) - (/\.thumbs\//.test(n) ? 8 : 0);
+    return (/cover|front|folder|label|sleeve|album|itemimage/.test(n) ? 4 : 0) - (/back|inlay|tray|booklet|inside/.test(n) ? 3 : 0) + (mine.length > 3 && n.split('/').pop()!.startsWith(mine) ? 6 : 0) - (/\.thumbs\//.test(n) ? 8 : 0) - (f.source === 'derivative' && ext(n) === 'gif' ? 12 : 0);
   };
   const photos = pictures.filter((f) => !drawn(f)).map((f) => ({ f, s: score(f) })).sort((a, b) => b.s - a.s);
   const best = photos.filter((p) => p.s === photos[0]!.s);
-  // frames of a video: the first is often black, so take one from further in
-  const photo = best[best[0]?.f.name.includes('.thumbs/') ? Math.floor(best.length / 3) : 0]?.f;
+  // frames of a video: a black one makes the smallest file, so the biggest has the most to see
+  const frames = best[0]?.f.name.includes('.thumbs/');
+  const photo = (frames ? [...best].sort((a, b) => (Number(b.f.size) || 0) - (Number(a.f.size) || 0)) : best)[0]?.f;
   const spectra = pictures.filter((f) => /spectrogram/i.test(f.name + (f.format ?? '')));
   const spectrum = spectra.find((f) => mine && f.name.toLowerCase().includes(mine)) ?? spectra[0];
   const f = photo ?? spectrum;
@@ -216,32 +243,24 @@ export const archive: Source = {
   label: 'Internet Archive',
   code: 'IA',
   homepage: 'https://archive.org/details/audio',
-  blurb: 'Hundreds of thousands of 78s, tapes, netlabel releases, radio logs and field recordings, including the Radio Aporee sound map. Most have been heard by almost nobody.',
+  blurb: 'Hundreds of thousands of 78s, tapes, netlabel releases, radio logs and field recordings, including the Radio Aporee sound map, plus the soundtracks of the Prelinger Archives’ old films. Most have been heard by almost nobody.',
   access: 'Open API, no account. Licences are chosen by whoever uploaded the item, so public-domain claims are checked against the date before they are believed.',
   crates: CRATES,
   ready: () => ({ ok: true }),
+  counts: () => true,
 
   async search(text, filters, page, { signal }) {
     const words = safeTerms(text);
     if (!words) return { records: [] };
-    const q = `(title:(${words}) OR subject:(${words}) OR description:(${words}) OR creator:(${words}))${rightsQuery(filters.rights)}`;
+    const q = `(title:(${words}) OR subject:(${words}) OR description:(${words}) OR creator:(${words})) AND (${AUDIO} OR ${FILMS})${narrow(filters)}`;
     const rows = 24;
     const r = await query(q, page + 1, rows, null, signal);
     return { records: r.docs.map((d) => recordFromDoc(d)), total: r.numFound, ...((page + 1) * rows < Math.min(r.numFound, MAX_WINDOW) ? { next: page + 1 } : {}) };
   },
 
-  async dig(crate, filters, { signal, random }) {
+  async dig(crate, filters, ctx) {
     const c = CRATES.find((x) => x.id === crate.id)!;
-    const rows = 24;
-    const q = `${c.q}${rightsQuery(filters.rights)}`;
-    const sort = pick(SORTS, random);
-    const size = sizes.get(q);
-    // The first visit does not know how deep the crate is, so it guesses, then learns.
-    const guess = 1 + Math.floor(random() * pages(size ?? 200, rows));
-    let r = await query(q, guess, rows, sort, signal);
-    sizes.set(q, r.numFound);
-    if (!r.docs.length && r.numFound) r = await query(q, 1 + Math.floor(random() * pages(r.numFound, rows)), rows, sort, signal);
-    return shuffle(r.docs, random).map((d) => recordFromDoc(d, c));
+    return (await deep(`${c.media ?? AUDIO}${c.q && ` AND ${c.q}`}${narrow(filters)}`, ctx)).map((d) => recordFromDoc(d, c));
   },
 
   async resolve(record, { signal, random }) {
@@ -252,6 +271,34 @@ export const archive: Source = {
     const track = record.tracks ? Math.min(record.track, tracks.length - 1) : Math.floor(random() * tracks.length);
     const duration = tracks[track]!.duration;
     return { ...record, tracks, track, ...(duration ? { duration } : {}) };
+  },
+
+  async leads(record, { signal }) {
+    const m = (await orAbort(describe(record.id), signal)).metadata ?? {};
+    const out: Lead[] = [];
+    const add = (label: string, q: string): void => void out.push({ label, q });
+    const [lat, lon] = [Number(one(m.latitude) || NaN), Number(one(m.longitude) || NaN)];
+    if (lat || lon) {
+      const [a, b] = [0.25, 0.25 / Math.max(0.1, Math.cos((lat * Math.PI) / 180))];
+      // quoted, or a minus sign is taken for an operator
+      add('Recorded nearby', `collection:radio-aporee-maps AND latitude:["${(lat - a).toFixed(3)}" TO "${(lat + a).toFixed(3)}"] AND longitude:["${(lon - b).toFixed(3)}" TO "${(lon + b).toFixed(3)}"]`);
+    }
+    const by = one(m.creator);
+    if (safeTerms(by) && !/^(unknown|various|anonymous)/i.test(by)) add(`By ${plainText(by).slice(0, 40)}`, `creator:"${safeTerms(by)}"`);
+    const kin = list(m.collection).find((c) => !COMMON.test(c));
+    if (kin) add('Same collection', `collection:"${kin.replace(/["\\]/g, '')}"`);
+    const subjects = list(m.subject).flatMap((s) => s.split(/[;,]/)).map((s) => s.trim()).filter((s) => safeTerms(s) && s.length > 2 && s.length < 32 && !/^(\d+|78 ?rpm|audio|music|podcast|sound|netlabel|public domain|field recording|phonography|soundscape|sound ?map|popular music|.*\bmeta(data)?\b.*)$/i.test(s));
+    for (const s of [...new Set(subjects)].slice(0, 3)) add(`“${s}”`, `subject:"${safeTerms(s)}"`);
+    const year = yearOf(record);
+    if (year && year < 1990) add(`From ${year}`, `year:${year}`);
+    // some items say nothing about themselves but their title
+    const words = safeTerms(keyWords(record.title));
+    if (out.length < 3 && words) add(`“${words}”`, `title:(${words.split(' ').join(' OR ')})`);
+    return out;
+  },
+
+  async follow(lead, filters, ctx) {
+    return (await deep(`${lead.q} AND (${AUDIO} OR ${FILMS})${rightsQuery(filters.rights)}`, ctx)).map((d) => recordFromDoc(d));
   },
 
   async art(record, { signal }) {
@@ -266,6 +313,22 @@ export const archive: Source = {
 
   thumb: (record) => `https://archive.org/services/img/${encodeURIComponent(record.id)}`,
 };
+
+/** Collections nearly everything is in: no thread to pull. */
+const COMMON = /^(opensource|open_source|community|audio|78rpm|netlabels$|radio-aporee|prelinger|movies|folksoundomy|additional|fav-|unlockedrecordings|georgeblood|stream_only|ephemera|deemphasize|no-preview|loggedin)/i;
+
+/** A random page of a random ordering of whatever matches. */
+async function deep(q: string, { signal, random }: SourceContext): Promise<Doc[]> {
+  const rows = 24;
+  const sort = pick(SORTS, random);
+  const size = sizes.get(q);
+  // The first visit does not know how deep the crate is, so it guesses, then learns.
+  const guess = 1 + Math.floor(random() * pages(size ?? 200, rows));
+  let r = await query(q, guess, rows, sort, signal);
+  sizes.set(q, r.numFound);
+  if (!r.docs.length && r.numFound) r = await query(q, 1 + Math.floor(random() * pages(r.numFound, rows)), rows, sort, signal);
+  return shuffle(r.docs, random);
+}
 
 const sizes = new Map<string, number>();
 const pages = (found: number, rows: number): number => Math.max(1, Math.floor(Math.min(found, MAX_WINDOW) / rows));

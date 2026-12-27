@@ -14,14 +14,21 @@ export class Deck {
   playing: Playing = null;
   onchange: () => void = () => {};
 
-  /** Call from a click or key press, so the browser lets sound through. */
-  async wake(): Promise<void> {
+  /** Where sound goes. Can be asked for before any click; it stays silent until `wake`. */
+  get out(): { ctx: AudioContext; gain: GainNode } {
     this.ctx ??= new AudioContext();
     if (!this.gain) {
       this.gain = this.ctx.createGain();
+      this.gain.gain.value = this.level;
       this.gain.connect(this.ctx.destination);
     }
-    if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 300))]);
+    return { ctx: this.ctx, gain: this.gain };
+  }
+
+  /** Call from a click or key press, so the browser lets sound through. */
+  async wake(): Promise<void> {
+    const { ctx } = this.out;
+    if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))]);
   }
 
   set volume(v: number) {

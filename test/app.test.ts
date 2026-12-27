@@ -54,6 +54,13 @@ describe('digging', () => {
     const nd = fake({ dig: async () => [rec('nd1', { source: 'fake', licence: licenceFromUrl('') })] });
     await expect(new Digger([nd], DEFAULT_FILTERS, Math.random, store()).next()).rejects.toThrow();
   });
+  it('lets what was queued but never heard come up again', async () => {
+    const only = fake({ dig: async () => [rec('only', { source: 'fake' })] });
+    const d = new Digger([only], DEFAULT_FILTERS, Math.random, store());
+    await d.fill();
+    d.setFilters({ ...DEFAULT_FILTERS });
+    expect((await d.next()).id).toBe('only');
+  });
   it('drops what was queued when filters change', async () => {
     const d = new Digger([fake()], DEFAULT_FILTERS, Math.random, store());
     await d.fill();

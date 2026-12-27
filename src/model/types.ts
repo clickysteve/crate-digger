@@ -3,7 +3,7 @@
 export type SourceId = string;
 
 /** The dividers in the crate. */
-export type CategoryId = 'shellac' | 'field' | 'airwaves' | 'effects' | 'instruments' | 'experimental' | 'voices' | 'space';
+export type CategoryId = 'shellac' | 'field' | 'airwaves' | 'effects' | 'instruments' | 'experimental' | 'voices' | 'films' | 'space';
 
 /**
  * What the published licence lets you do with a recording:
@@ -87,12 +87,28 @@ export type LengthFilter = 'any' | 'short' | 'medium' | 'long';
 /** How much rights trouble you are willing to look at. */
 export type RightsFilter = 'reuse' | 'some' | 'any';
 
+export type EraId = 'any' | 'early' | 'interwar' | 'postwar' | 'eighties' | 'recent';
+/** Something to listen for: a kind of passage, or a beat within a range of tempos. */
+export type SoundId = 'any' | 'beat' | 'slow' | 'mid' | 'fast' | 'hit' | 'texture';
+
 export interface Filters {
   /** 'any' or one archive */
   source: SourceId | 'any';
   category: CategoryId | 'any';
   length: LengthFilter;
   rights: RightsFilter;
+  era: EraId;
+  /** 'rare': the archive counts, and says hardly anybody has heard it */
+  heard: 'any' | 'rare';
+  /** only digging listens for this: it means fetching and hearing each record */
+  sound: SoundId;
+}
+
+/** A thread leading from one record to others: same maker, same place, same subject. */
+export interface Lead {
+  label: string;
+  /** what the source needs to follow it; opaque to everyone else */
+  q: string;
 }
 
 export interface SearchPage {
@@ -112,6 +128,8 @@ export interface Crate {
   weight?: number;
   /** the least rights trouble this crate can promise; it is skipped when the filter is stricter */
   rights: RightsFilter;
+  /** first and last year of what is in it, when that is known */
+  years?: [number, number];
 }
 
 export interface SourceContext {
@@ -137,6 +155,15 @@ export interface Source {
   dig(crate: Crate, filters: Filters, ctx: SourceContext): Promise<DigRecord[]>;
   /** find the playable files. Throws SourceError('unplayable') when there are none. */
   resolve(record: DigRecord, ctx: SourceContext): Promise<DigRecord>;
+  /** the least rights trouble anything here can have, when that is not 'reuse' */
+  best?: Rights;
+  /** false when it does not say how often a recording has been heard */
+  counts?(): boolean;
+  /** set when its terms rule out analysing the audio: why, for the listener */
+  noAnalysis?: string;
+  /** threads worth pulling from this record */
+  leads?(record: DigRecord, ctx: SourceContext): Promise<Lead[]>;
+  follow?(lead: Lead, filters: Filters, ctx: SourceContext): Promise<DigRecord[]>;
   /** the best picture this archive can offer, or null */
   art?(record: DigRecord, ctx: SourceContext): Promise<Art | null>;
   /** a small picture that can be shown without asking first; it may turn out not to exist */

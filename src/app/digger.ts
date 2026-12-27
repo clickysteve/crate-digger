@@ -2,7 +2,7 @@
  * The dig. Picks crates at random, asks a few at once, and keeps a short queue of playable
  * records nobody asked for. DIG only ever takes the next one off the front, so it is quick.
  */
-import { matches } from '../model/filters.ts';
+import { eraYears, matches } from '../model/filters.ts';
 import { allows } from '../model/licence.ts';
 import type { Crate, DigRecord, Filters, Source } from '../model/types.ts';
 import { freesoundCanDig, getToken } from '../sources/freesound.ts';
@@ -13,17 +13,21 @@ export interface Pick {
   crate: Crate;
 }
 
+const overlap = (a: [number, number], b: [number, number]): boolean => a[0] <= b[1] && b[0] <= a[1];
+
 /** Crates worth trying under these filters, with their odds. */
 export function eligible(sources: readonly Source[], f: Filters): (Pick & { weight: number })[] {
   return sources
-    .filter((s) => (f.source === 'any' || s.id === f.source) && s.ready().ok && (s.id !== 'freesound' || freesoundCanDig()))
+    .filter((s) => (f.source === 'any' || s.id === f.source) && s.ready().ok && allows(f.rights, s.best ?? 'reuse') && (s.id !== 'freesound' || freesoundCanDig()) && (f.heard === 'any' || !!s.counts?.()) && (f.sound === 'any' || !s.noAnalysis))
     .flatMap((source) =>
       source.crates
-        .filter((c) => (f.category === 'any' || c.category === f.category) && !(f.rights === 'reuse' && c.rights === 'any'))
+        .filter((c) => (f.category === 'any' || c.category === f.category) && !(f.rights === 'reuse' && c.rights === 'any') && (f.era === 'any' || !c.years || overlap(c.years, eraYears(f.era))))
         .map((crate) => {
           let weight = crate.weight ?? 1;
           // a crate of mostly doubtful licences yields little under a strict filter: visit it less
           if (!(crate.rights === 'reuse' || allows(f.rights, crate.rights === 'any' ? 'audition' : 'check'))) weight *= 0.4;
+          // most of the BBC's sounds and many of the rest carry no date
+          if (f.era !== 'any' && !crate.years && source.id !== 'archive' && source.id !== 'commons') weight *= 0.3;
           // leave most of the ten free searches a day for searches someone typed
           if (source.id === 'freesound' && !getToken() && f.source === 'any') weight *= 0.2;
           return { source, crate, weight };
@@ -45,6 +49,13 @@ export function weightedPicks<T extends { weight: number }>(xs: readonly T[], n:
 
 const SEEN_KEY = 'crate-digger.seen';
 const SEEN_MAX = 3000;
+
+function noCrate(f: Filters): string {
+  if (f.heard === 'rare' && f.source !== 'any' && f.source !== 'archive') return 'That archive does not say how often things are heard. Look in the Internet Archive, or let go of “rarely heard”.';
+  if (f.source === 'bbc' && f.rights === 'reuse') return 'BBC sounds are for non-commercial use only. Let those through under Rights to dig here.';
+  if (f.sound !== 'any' && f.source === 'bbc') return 'The BBC does not allow its sounds to be analysed, so they cannot be listened through for you.';
+  return 'No crate matches these filters. Loosen the rights, year, source or kind.';
+}
 
 export class Digger {
   queue: DigRecord[] = [];
@@ -74,11 +85,14 @@ export class Digger {
     this.stop.abort();
     this.stop = new AbortController();
     this.filling = null;
+    // nobody heard these, so they may come up again
+    for (const r of this.queue) this.seen.delete(r.uid);
     this.queue = [];
     this.onqueue();
   }
 
-  private see(uid: string): void {
+  /** Do not turn this one up again. */
+  see(uid: string): void {
     this.seen.add(uid);
     while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
     try {
@@ -106,7 +120,7 @@ export class Digger {
     this.lastError = null;
     const picks = weightedPicks(eligible(this.sources, this.filters), 3, this.random);
     if (!picks.length) {
-      this.lastError = new SourceError('failed', 'No crate matches these filters. Loosen the rights, source or divider.');
+      this.lastError = new SourceError('failed', noCrate(this.filters));
       return;
     }
     await Promise.all(
@@ -119,7 +133,7 @@ export class Digger {
             if (signal.aborted || kept >= 2 || this.queue.length >= want + 3) return;
             if (this.seen.has(r.uid) || matches(r, this.filters) === false) continue;
             try {
-              const full = { ...(await source.resolve(r, { signal, random: this.random })), crate: crate.label };
+              const full = { ...(await source.resolve(r, { signal, random: this.random })), crate: r.crate ?? crate.label };
               // unknown even now: let it through unless a length was asked for
               const ok = matches(full, this.filters);
               if (signal.aborted) return;

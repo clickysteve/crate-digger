@@ -23,7 +23,7 @@ export function sourcesView(sources: readonly Source[]) {
       'Sources & rights',
       [
         h('p', {}, 'Your browser talks to each archive directly. Nothing you search for, play or cut passes through any server of ours.'),
-        h('p', {}, 'The picture on each record comes from its archive too: the cover or label kept with it, the archive’s drawing of the sound, or, for NASA and Commons, a photograph of the same subject from their own library or Wikipedia. Field recordings that say where they were made show the nearest photograph on Commons. Each links to its page, where its own credit and terms are. When there is no picture, a sleeve is drawn here.'),
+        h('p', {}, 'The picture on each record comes from its archive too: the cover or label kept with it, the archive’s drawing of the sound, or, for NASA, Commons and the BBC, a photograph of the same subject from their own library or Wikipedia. Field recordings that say where they were made show the nearest photograph on Commons. Each links to its page, where its own credit and terms are. When there is no picture, a sleeve is drawn here.'),
         ...sources.map((s) =>
           h('article', { class: 'source' }, h('h3', {}, link(s.homepage, `${s.label} ↗`)), h('p', {}, s.blurb), h('p', { class: 'dim' }, s.access), h('p', { class: 'dim' }, `Crates: ${s.crates.map((c) => c.label).join(', ')}.`), s.id === 'freesound' ? tokenForm() : null),
         ),

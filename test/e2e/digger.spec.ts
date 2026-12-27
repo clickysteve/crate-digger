@@ -206,3 +206,86 @@ test('dragging along the grooves makes a cut; a click drops the needle', async (
   await page.mouse.click(...at(4));
   await expect(page.locator('.transport .live')).toHaveCount(1);
 });
+
+test('listening for a beat passes over records without one', async ({ page }) => {
+  await archives(page, [...['a', 'b', 'c'].map((id) => ({ id, title: `Drone ${id}`, licence: BY, tone: true })), { id: 'beat', title: 'Has a beat', licence: BY }]);
+  await page.goto('/');
+  await page.getByLabel('Listen for').selectOption('mid');
+  await dig(page).click();
+  await ready(page);
+  await expect(title(page)).toHaveText('Has a beat');
+  await expect(page.locator('.chip.k-rhythm[aria-pressed=true]')).toContainText('bpm');
+});
+
+test('year and heard filters are put to the archive', async ({ page }) => {
+  const log = await archives(page, SIX.map((i) => ({ ...i, date: '1965' })));
+  await page.goto('/');
+  await page.getByLabel('Year').first().selectOption('postwar');
+  await page.getByLabel('Heard').first().selectOption('rare');
+  await dig(page).click();
+  await ready(page);
+  expect(log.asked.at(-1)).toContain('year:[1950 TO 1979]');
+  expect(log.asked.at(-1)).toContain('downloads:[0 TO 50]');
+  // nothing here is that old
+  await page.getByLabel('Year').first().selectOption('early');
+  await dig(page).click();
+  await expect(page.locator('#toast')).toContainText(/found nothing/);
+});
+
+test('more like this follows a thread, then lets go', async ({ page }) => {
+  await archives(page, [...['one', 'two', 'three'].map((id) => ({ id, title: `Record ${id}`, licence: BY, creator: 'Same Hand' })), ...['x', 'y', 'z'].map((id) => ({ id, title: `Other ${id}`, licence: BY, creator: 'Other Hand' }))]);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  const who = (await page.locator('.by').textContent())!.split(',')[0]!;
+  const first = await title(page).textContent();
+  await page.keyboard.press('m');
+  await page.getByRole('button', { name: `By ${who}` }).click();
+  await expect(title(page)).not.toHaveText(first!);
+  await expect(page.locator('.by')).toContainText(who);
+  await expect(page.locator('.thread')).toContainText(`Following By ${who}, 1 more`);
+  await ready(page);
+  await page.keyboard.press('d');
+  await expect(page.locator('.thread')).toContainText('no more');
+  await expect(page.locator('.by')).toContainText(who);
+});
+
+test('BBC sounds are left out until asked for, and are never analysed', async ({ page }) => {
+  await archives(page, SIX, { source: 'bbc', rights: 'reuse' });
+  await page.goto('/');
+  await dig(page).click();
+  await expect(page.locator('#toast')).toContainText('non-commercial');
+  await page.getByLabel('Rights').first().selectOption('some');
+  await dig(page).click();
+  await expect(title(page)).toContainText('Prison door');
+  await expect(page.locator('.chips')).toContainText('do not allow');
+  await expect(page.locator('.chip')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Split stems' })).toBeDisabled();
+  await expect(page.locator('.card-rights')).toContainText('Non-commercial');
+  await expect(page.getByRole('button', { name: 'Download WAV' })).toBeEnabled();
+});
+
+test('kept cuts can be played as pads', async ({ page }) => {
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.keyboard.press('s');
+  await expect(page.locator('#toast')).toContainText('Cut kept');
+  await page.getByRole('navigation').getByRole('button', { name: 'Pads' }).click();
+  const pad = page.locator('.pad');
+  await expect(pad).toHaveCount(1);
+  await page.getByRole('button', { name: 'Loop', exact: true }).last().click();
+  await page.keyboard.press('1');
+  await expect(pad).toHaveClass(/live/);
+  await page.keyboard.press('1');
+  await expect(pad).not.toHaveClass(/live/);
+  await pad.click();
+  await expect(pad).toHaveClass(/live/);
+  await page.keyboard.press(' ');
+  await expect(pad).not.toHaveClass(/live/);
+  // D is a pad here, not a dig
+  await page.keyboard.press('d');
+  await expect(dig(page)).not.toHaveClass(/busy/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+});

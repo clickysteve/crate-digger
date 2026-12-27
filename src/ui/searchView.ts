@@ -1,5 +1,6 @@
 /** Search every archive at once. Each answers in its own time and is reported on separately. */
 import { matches } from '../model/filters.ts';
+import { allows } from '../model/licence.ts';
 import type { DigRecord, Filters, Source } from '../model/types.ts';
 import { isAbort, pick } from '../sources/http.ts';
 import { recordRow } from './bits.ts';
@@ -40,7 +41,7 @@ export function searchView(filterBar: HTMLElement, o: { sources: readonly Source
     const measuring = mixed.length - shown.length;
     results.replaceChildren(...shown.map((r) => recordRow(r, { onopen: o.open, ...(o.current() ? { current: o.current()! } : {}) })));
     reports.replaceChildren(
-      ...legs.map((l, i) => h('li', { class: l.state }, h('b', {}, l.source.label), ' ', l.state === 'asking' ? 'looking…' : l.state === 'failed' ? l.message! : `${lists[i]!.length}${l.total && l.total > l.records.length ? ` of ${l.total.toLocaleString('en-GB')}` : ''}`)),
+      ...legs.map((l, i) => h('li', { class: l.state }, h('b', {}, l.source.label), ' ', l.state === 'asking' ? 'looking…' : l.message ? l.message : `${lists[i]!.length}${l.total && l.total > l.records.length ? ` of ${l.total.toLocaleString('en-GB')}` : ''}`)),
       ...(measuring ? [h('li', { class: 'asking' }, `checking the length of ${measuring} more…`)] : []),
       ...(legs.length && legs.every((l) => l.state !== 'asking') && !mixed.length ? [h('li', {}, 'Nothing turned up. Try fewer words, or loosen the rights filter.')] : []),
     );
@@ -75,7 +76,7 @@ export function searchView(filterBar: HTMLElement, o: { sources: readonly Source
       abort = new AbortController();
       asked = text;
       const f = o.filters();
-      legs = text ? o.sources.filter((s) => f.source === 'any' || s.id === f.source).map((source) => ({ source, state: 'asking', records: [], next: 0 })) : [];
+      legs = text ? o.sources.filter((s) => f.source === 'any' || s.id === f.source).map((source): Leg => (allows(f.rights, source.best ?? 'reuse') ? { source, state: 'asking', records: [], next: 0 } : { source, state: 'done', records: [], message: 'non-commercial only, so left out by your rights filter' })) : [];
     }
     const { signal } = abort;
     const going = legs.filter((l) => l.next !== undefined);

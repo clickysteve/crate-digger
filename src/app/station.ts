@@ -6,14 +6,16 @@ import { analyseInBackground } from '../audio/analyser.ts';
 import { defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
 import { loadTrack, WHOLE_SECONDS, type Loaded } from '../audio/loader.ts';
 import { Deck } from '../audio/player.ts';
-import type { DigRecord } from '../model/types.ts';
+import { sounds } from '../model/filters.ts';
+import type { DigRecord, SoundId } from '../model/types.ts';
 import { isAbort } from '../sources/http.ts';
 import { split, type Stems, type Step } from '../stems/splitter.ts';
 import { STEMS, tidyStems, type Stem } from '../stems/stems.ts';
 import { sourceById } from '../sources/registry.ts';
 import { findNearestZeroCrossing, toMono } from '../vendor/goodbits/js/dsp.js';
 
-interface Ready {
+/** A record fetched and listened to, ready to go on. */
+export interface Ready {
   record: DigRecord;
   loaded: Loaded;
   mono: Float32Array;
@@ -28,6 +30,10 @@ export interface OpenOptions {
   play?: boolean;
   cut?: CutSettings;
   hifi?: boolean;
+  /** already fetched */
+  ready?: Ready;
+  /** what the listener was looking for: start there if it is in it */
+  sound?: SoundId;
 }
 
 export type Change = 'record' | 'progress' | 'cut' | 'deck' | 'stems';
@@ -78,14 +84,14 @@ export class Station {
     this.deck.onchange = () => this.onchange('deck');
   }
 
-  private async prepare(r: DigRecord, o: OpenOptions, signal: AbortSignal, progress?: (f: number) => void): Promise<Ready> {
+  async prepare(r: DigRecord, o: OpenOptions, signal: AbortSignal, progress?: (f: number) => void): Promise<Ready> {
     const source = sourceById(r.source);
     const record = r.tracks?.length ? r : await source!.resolve(r, { signal, random: Math.random });
     const track = record.tracks![record.track] ?? record.tracks![0]!;
     const file = o.hifi && track.lossless ? { name: track.name, ...(track.duration ? { duration: track.duration } : {}), ...track.lossless } : track;
     const loaded = await loadTrack(file, { signal, ...(o.at !== undefined ? { at: o.at } : {}), ...(o.offset !== undefined ? { offset: o.offset } : {}), ...(o.cut ? { need: o.cut.end } : {}), ...(progress ? { progress } : {}) });
     const { channels, sampleRate } = loaded.audio;
-    const analysis = await analyseInBackground(channels, sampleRate).catch((): Analysis => ({ passages: [], best: -1 }));
+    const analysis = source?.noAnalysis ? { passages: [], best: -1 } : await analyseInBackground(channels, sampleRate).catch((): Analysis => ({ passages: [], best: -1 }));
     signal.throwIfAborted();
     return { record: { ...record, duration: record.duration ?? loaded.total }, loaded, mono: toMono(channels), analysis };
   }
@@ -121,12 +127,12 @@ export class Station {
     this.hifi = !!o.hifi;
     this.onchange('record');
     try {
-      const got = ahead && o.offset === undefined && !o.hifi
+      const got = o.ready ?? (ahead && o.offset === undefined && !o.hifi
         ? await ahead.ready
         : await this.prepare(r, o, mine.signal, (f) => {
             this.progress = f;
             if (this.abort === mine) this.onchange('progress');
-          });
+          }));
       if (this.abort !== mine) return false;
       this.record = got.record;
       this.loaded = got.loaded;
@@ -134,7 +140,7 @@ export class Station {
       this.passages = got.analysis.passages;
       this.found.set('', got.analysis);
       const d = got.loaded.audio.duration;
-      const best = this.passages[got.analysis.best];
+      const best = (o.sound && o.sound !== 'any' ? this.passages.filter((p) => sounds(o.sound!, p)).sort((a, b) => b.score - a.score)[0] : undefined) ?? this.passages[got.analysis.best];
       const { stems: _, ...whole } = o.cut ?? defaultCut();
       this.cut = o.cut ? repairCut(whole, d) : defaultCut(best?.start ?? 0, best?.end ?? Math.min(d, 8));
       this.cut = repairCut(this.cut, d);
@@ -185,9 +191,15 @@ export class Station {
     return this.cut.stems?.includes(s) ?? true;
   }
 
+  /** Why this record may not be analysed, if its archive says so. */
+  get noAnalysis(): string | undefined {
+    return this.record ? sourceById(this.record.source)?.noAnalysis : undefined;
+  }
+
   /** Take the recording on the deck apart. Resolves false if it was cancelled. */
   async split(): Promise<boolean> {
     if (!this.loaded || this.stems || this.splitting) return !!this.stems;
+    if (this.noAnalysis) throw new Error(`${this.noAnalysis} That includes splitting them.`);
     const mine = (this.splitAbort = new AbortController());
     const step = (s: Step): void => {
       if (this.splitAbort !== mine) return;

@@ -5,8 +5,9 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl, weighUploaderClaim } from '../model/licence.ts';
-import type { Art, Crate, DigRecord, Licence, Source, Track } from '../model/types.ts';
-import { getJson, httpsUrl, pick, plainText, shuffle, SourceError } from './http.ts';
+import { eraYears } from '../model/filters.ts';
+import type { Art, Crate, DigRecord, Filters, Lead, Licence, Source, SourceContext, Track } from '../model/types.ts';
+import { getJson, httpsUrl, keyWords, orAbort, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Wikimedia Commons';
 const API = 'https://commons.wikimedia.org/w/api.php';
@@ -20,15 +21,15 @@ interface CommonsCrate extends Crate {
 }
 
 const CRATES: CommonsCrate[] = [
-  { id: 'c-instruments', label: 'Instrument cabinet', category: 'instruments', weight: 1.5, rights: 'reuse', words: ['gamelan', 'gong', 'glockenspiel', 'kalimba', 'bell', 'zither', 'hurdy-gurdy', 'singing bowl', 'carillon', 'theremin'], fallback: ['Gamelan', 'Audio files of bells', 'Audio files of music boxes'] },
+  { id: 'c-instruments', label: 'Instrument cabinet', category: 'instruments', weight: 1.5, rights: 'reuse', words: ['gamelan', 'gong', 'glockenspiel', 'kalimba', 'bell', 'zither', 'hurdy-gurdy', 'singing bowl', 'carillon', 'theremin'], fallback: ['Audio files of bells', 'Audio files of music boxes', 'Audio files of Hindustani music', 'Audio files of Carnatic music'] },
   { id: 'c-effects', label: 'Noises & mechanisms', category: 'effects', weight: 1.5, rights: 'reuse', words: ['engine sound', 'machine noise', 'typewriter', 'telephone tone', 'siren', 'clock ticking', 'steam', 'modem', 'printer'], fallback: ['Audio files of sound effects', 'Sound effects'] },
-  { id: 'c-cylinders', label: 'Old discs & cylinders', category: 'shellac', rights: 'reuse', words: ['cylinder edison', 'gramophone 1908', 'phonograph 1912'], fallback: ['Phonograph cylinders', 'Edison Records'] },
-  { id: 'c-folk', label: 'Traditional music', category: 'instruments', rights: 'reuse', words: ['folk song field', 'traditional music'], fallback: ['Audio files of traditional music', 'Audio files of folk music'] },
-  { id: 'c-nature', label: 'Creatures & weather', category: 'field', rights: 'reuse', words: ['bird call', 'frog', 'thunder', 'cicada', 'whale', 'rain ambience', 'wolf howl'], fallback: [] },
-  { id: 'c-radio', label: 'Signals', category: 'airwaves', rights: 'reuse', words: ['numbers station', 'morse', 'shortwave', 'interval signal', 'jamming radio'], fallback: ['Numbers stations'] },
+  { id: 'c-cylinders', label: 'Old discs & cylinders', category: 'shellac', rights: 'reuse', years: [1877, 1930], words: ['cylinder edison', 'gramophone 1908', 'phonograph 1912'], fallback: ['Phonograph cylinders', 'Audio files of 1908', 'Audio files of 1911', 'Audio files of 1913', 'Audio files of Filaret Kolessa phonograph cylinder collection'] },
+  { id: 'c-folk', label: 'Traditional music', category: 'instruments', rights: 'reuse', words: ['folk song field', 'traditional music'], fallback: ['Audio files of traditional music', 'Audio files of folk music', 'Audio files of Samaveda', 'Audio files of Buddhist chants'] },
+  { id: 'c-nature', label: 'Creatures & weather', category: 'field', rights: 'reuse', words: ['bird call', 'frog', 'thunder', 'cicada', 'whale', 'rain ambience', 'wolf howl'], fallback: ['Audio files of Aves', 'Audio files of Anura', 'Audio files of Cicadidae', 'Audio files of Chorthippus', 'Audio files of Canis lupus', 'Audio files of Megaptera novaeangliae', 'Audio files of Lemur catta'] },
+  { id: 'c-radio', label: 'Signals', category: 'airwaves', rights: 'reuse', words: ['numbers station', 'morse', 'shortwave', 'interval signal', 'jamming radio'], fallback: ['Numbers stations', 'Audio files of Morse code', 'Audio files of amateur radio'] },
   { id: 'c-electronic', label: 'Electronic oddments', category: 'experimental', rights: 'reuse', words: ['synthesizer', 'electronic noise', 'granular', 'feedback sound'], fallback: ['Audio files of electronic music'] },
   { id: 'c-speeches', label: 'Speeches', category: 'voices', weight: 0.7, rights: 'reuse', words: ['speech 1920', 'speech 1940', 'address recording'], fallback: ['Audio files of speeches'] },
-  { id: 'c-space', label: 'Space sounds', category: 'space', rights: 'reuse', words: ['apollo mission audio', 'voyager plasma', 'sonification', 'sputnik'], fallback: [] },
+  { id: 'c-space', label: 'Space sounds', category: 'space', rights: 'reuse', words: ['apollo mission audio', 'voyager plasma', 'sonification', 'sputnik'], fallback: ['Audio files of STS-1 - Day 1'] },
 ];
 
 interface Meta {
@@ -146,9 +147,47 @@ export async function photoNear(lat: number, lon: number, signal?: AbortSignal):
   return null;
 }
 
+/** The lead picture of a Wikipedia article, by title or by search. */
+export async function articlePicture(which: { titles: string } | { search: string }, signal?: AbortSignal, wiki = 'en.wikipedia.org'): Promise<Art | null> {
+  const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', redirects: '1', ...('titles' in which ? which : { generator: 'search', gsrsearch: which.search, gsrlimit: '5' }), prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '1000', pilicense: 'free' });
+  const page = Object.values((await getJson<Usage>('Wikipedia', `https://${wiki}/w/api.php?${q}`, signal)).query?.pages ?? {})
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+    .find((p) => p.thumbnail && p.pageimage && PHOTO.test(p.pageimage));
+  return page ? { urls: [httpsUrl(page.thumbnail!.source)], kind: 'related', caption: `Picture from Wikipedia: ${page.title}`, page: filePage(page.pageimage!) } : null;
+}
+
 /** Encyclopedia articles only (not talk or user pages), English first. */
 export const articles = (usage: { wiki: string; title: string; ns?: string | number }[]) =>
   usage.filter((u) => Number(u.ns) === 0 && /^[a-z-]+\.wikipedia\.org$/.test(u.wiki)).sort((a, b) => Number(b.wiki === 'en.wikipedia.org') - Number(a.wiki === 'en.wikipedia.org'));
+
+interface Entry {
+  globalusage?: { wiki: string; title: string; ns?: string | number }[];
+  categories?: { title: string }[];
+}
+const entries = new Map<string, Promise<Entry>>();
+/** Where a file is used and what it is filed under. */
+function entry(id: string): Promise<Entry> {
+  let e = entries.get(id);
+  if (!e) {
+    const p = new URLSearchParams({ action: 'query', format: 'json', origin: '*', pageids: id, prop: 'globalusage|categories', gulimit: '50', guprop: 'namespace', cllimit: '50', clshow: '!hidden' });
+    e = getJson<Usage>(WHO, `${API}?${p}`).then((r) => Object.values(r.query?.pages ?? {})[0] ?? {});
+    e.catch(() => entries.delete(id));
+    entries.set(id, e);
+    if (entries.size > 20) entries.delete(entries.keys().next().value!);
+  }
+  return e;
+}
+
+/** Audio filed under a category, from a random letter on: unlike searching, never "too busy". */
+async function filed(category: string, { signal, random }: SourceContext, crate?: Crate): Promise<DigRecord[]> {
+  const from = async (prefix: string): Promise<DigRecord[]> =>
+    records(await call({ generator: 'categorymembers', gcmtitle: `Category:${category}`, gcmtype: 'file', gcmlimit: '50', gcmsort: 'sortkey', gcmstartsortkeyprefix: prefix }, signal), crate);
+  const prefix = random() < 0.3 ? '' : String.fromCharCode(65 + Math.floor(random() * 20));
+  let found = await from(prefix);
+  // nothing after that letter, or only pictures: start from the top
+  if (found.length < 3 && prefix) found = [...found, ...(await from(''))];
+  return shuffle([...new Map(found.map((r) => [r.uid, r])).values()], random);
+}
 
 const PAGE = 20;
 
@@ -170,8 +209,16 @@ export const commons: Source = {
     return { records: records(r), ...(total !== undefined ? { total } : {}), ...(r.continue?.gsroffset ? { next: page + 1 } : {}) };
   },
 
-  async dig(crate, _filters, { signal, random }) {
+  async dig(crate, filters: Filters, ctx) {
+    const { signal, random } = ctx;
     const c = CRATES.find((x) => x.id === crate.id)!;
+    if (filters.era !== 'any') {
+      // recordings are filed by year, which search cannot ask for
+      const [from, to] = eraYears(filters.era);
+      const [a, b] = [Math.max(from, 1900), Math.min(to, new Date().getFullYear())];
+      const year = a + Math.floor(random() * (b - a + 1));
+      return (await filed(`Audio files of ${year}`, ctx)).map((r) => ({ ...r, crate: `Filed under ${year}` }));
+    }
     try {
       const r = await call({ generator: 'search', gsrnamespace: '6', gsrlimit: String(PAGE), gsrsort: 'random', gsrsearch: `filetype:audio ${pick(c.words, random)} ${NOT}` }, signal);
       const found = records(r, c);
@@ -179,11 +226,7 @@ export const commons: Source = {
     } catch (e) {
       if (!(e instanceof SourceError) || e.code !== 'busy' || !c.fallback.length) throw e;
     }
-    const r = await call(
-      { generator: 'categorymembers', gcmtitle: `Category:${pick(c.fallback, random)}`, gcmtype: 'file', gcmlimit: '50', gcmsort: 'sortkey', gcmstartsortkeyprefix: random() < 0.3 ? '' : String.fromCharCode(65 + Math.floor(random() * 20)) },
-      signal,
-    );
-    return shuffle(records(r, c), random);
+    return filed(pick(c.fallback, random), ctx, c);
   },
 
   async resolve(record) {
@@ -191,17 +234,41 @@ export const commons: Source = {
     return record;
   },
 
+  async leads(record, { signal }) {
+    const about = await orAbort(entry(record.id), signal);
+    const out: Lead[] = (about.categories ?? [])
+      .flatMap((c) => /^Category:Audio files of (.+)/.exec(c.title)?.[1] ?? [])
+      .filter((c) => !/^\d{4}s? in |^(\d+(st|nd|rd|th))/.test(c))
+      .slice(0, 4)
+      .map((c) => ({ label: /^\d{4}$/.test(c) ? `From ${c}` : `“${c}”`, q: `category:Audio files of ${c}` }));
+    if (record.creator !== 'Unknown' && record.creator.length < 60) out.push({ label: `By ${record.creator.slice(0, 40)}`, q: `search:"${record.creator.replace(/"/g, '')}"` });
+    const words = keyWords(record.title);
+    if (words) out.push({ label: `“${words}”`, q: `search:${words}` });
+    return out;
+  },
+
+  async follow(lead, _filters, ctx) {
+    const [, how, what] = /^(\w+):(.+)$/.exec(lead.q)!;
+    if (how === 'category') return filed(what!, ctx);
+    const ask = (): Promise<Response> => call({ generator: 'search', gsrnamespace: '6', gsrlimit: String(PAGE), gsrsearch: `filetype:audio ${what} ${NOT}` }, ctx.signal);
+    const r = await ask().catch(async (e: unknown) => {
+      if (!(e instanceof SourceError) || e.code !== 'busy') throw e;
+      // it is usually only busy for a moment
+      await new Promise((done) => setTimeout(done, 1500));
+      return ask();
+    });
+    return shuffle(records(r), ctx.random);
+  },
+
   /** Sounds have no cover here, but the article a sound illustrates usually has a picture of the same thing. */
   async art(record, { signal }): Promise<Art | null> {
-    const p = new URLSearchParams({ action: 'query', format: 'json', origin: '*', pageids: record.id, prop: 'globalusage|categories', gulimit: '50', guprop: 'namespace', cllimit: '50', clshow: '!hidden' });
-    const about = Object.values((await getJson<Usage>(WHO, `${API}?${p}`, signal)).query?.pages ?? {})[0];
-    const used = articles(about?.globalusage ?? [])[0];
+    const about = await orAbort(entry(record.id), signal);
+    const used = articles(about.globalusage ?? [])[0];
     if (used) {
-      const q = new URLSearchParams({ action: 'query', format: 'json', origin: '*', titles: used.title.replace(/_/g, ' '), prop: 'pageimages', piprop: 'thumbnail|name', pithumbsize: '1000', pilicense: 'free' });
-      const page = Object.values((await getJson<Usage>('Wikipedia', `https://${used.wiki}/w/api.php?${q}`, signal)).query?.pages ?? {})[0];
-      if (page?.thumbnail && page.pageimage && PHOTO.test(page.pageimage)) return { urls: [httpsUrl(page.thumbnail.source)], kind: 'related', caption: `Picture from Wikipedia: ${used.title.replace(/_/g, ' ')}`, page: filePage(page.pageimage) };
+      const lead = await articlePicture({ titles: used.title.replace(/_/g, ' ') }, signal, used.wiki);
+      if (lead) return lead;
     }
-    const subject = (about?.categories ?? []).map((c) => c.title.replace(/^Category:/, '')).find((c) => !/^(audio|sounds?|files|recordings|\d|cc|pd|music of|songs|works|.*\b(audio|files|uploaded|missing|media)\b)/i.test(c));
+    const subject = (about.categories ?? []).map((c) => c.title.replace(/^Category:/, '')).find((c) => !/^(audio|sounds?|files|recordings|\d|cc|pd|music of|songs|works|.*\b(audio|files|uploaded|missing|media)\b)/i.test(c));
     if (!subject) return null;
     // listing a category, unlike searching one, is never "too busy"
     const found = await photographs({ generator: 'categorymembers', gcmtitle: `Category:${subject}`, gcmtype: 'file', gcmlimit: '30' }, signal);

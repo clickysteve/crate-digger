@@ -15,6 +15,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: 'instruments', label: 'Odd instruments', hint: 'bells, gongs, music boxes, gamelan' },
   { id: 'experimental', label: 'Tapes & noise', hint: 'netlabels, cassettes, drones, electronics' },
   { id: 'voices', label: 'Voices', hint: 'speeches, stories, found talk' },
+  { id: 'films', label: 'Old films', hint: 'soundtracks of adverts, training and school films' },
   { id: 'space', label: 'Space & science', hint: 'missions, launches, radio from the sky' },
 ];
 

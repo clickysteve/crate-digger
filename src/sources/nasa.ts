@@ -84,6 +84,15 @@ export const nasa: Source = {
     return shuffle(r.items.flatMap((i) => recordFromItem(i, c) ?? []), random);
   },
 
+  async leads(record) {
+    const words = pictureWords(record.title).slice(0, 3).join(' ');
+    return words ? [{ label: `“${words}”`, q: words }] : [];
+  },
+
+  async follow(lead, _filters, { signal, random }) {
+    return shuffle((await find(lead.q, 0, signal)).items.flatMap((i) => recordFromItem(i) ?? []), random);
+  },
+
   async resolve(record, { signal }) {
     if (record.tracks?.length) return record;
     const asset = await getJson<{ collection: { items: { href: string }[] } }>(WHO, `https://images-api.nasa.gov/asset/${encodeURIComponent(record.id)}`, signal);

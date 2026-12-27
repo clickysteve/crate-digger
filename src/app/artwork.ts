@@ -17,7 +17,7 @@ export interface Picture {
 }
 
 /** One ink per kind of material, for records whose picture has no colour of its own. */
-const KIND_INK: Record<DigRecord['category'], string> = { shellac: '#8a2f5e', field: '#2c7149', airwaves: '#1d6a86', effects: '#c2481c', instruments: '#8f5d00', experimental: '#6a3fa0', voices: '#3b5a8c', space: '#2f4d8f' };
+const KIND_INK: Record<DigRecord['category'], string> = { shellac: '#8a2f5e', field: '#2c7149', airwaves: '#1d6a86', effects: '#c2481c', instruments: '#8f5d00', experimental: '#6a3fa0', voices: '#3b5a8c', films: '#7a4a12', space: '#2f4d8f' };
 export const kindPalette = (r: Pick<DigRecord, 'category'>): Palette => paletteOf(KIND_INK[r.category]);
 
 const KEEP = 16;

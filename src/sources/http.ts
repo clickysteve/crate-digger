@@ -19,10 +19,10 @@ export function withTimeout(signal: AbortSignal | undefined, ms: number): AbortS
   return signal ? AbortSignal.any([signal, t]) : t;
 }
 
-export async function getJson<T>(who: string, url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+export async function getJson<T>(who: string, url: string, signal?: AbortSignal, headers?: Record<string, string>, body?: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, { signal: withTimeout(signal, TIMEOUT), credentials: 'omit', ...(headers ? { headers } : {}) });
+    res = await fetch(url, { signal: withTimeout(signal, TIMEOUT), credentials: 'omit', ...(headers ? { headers } : {}), ...(body ? { method: 'POST', body } : {}) });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new SourceError('offline', (e as Error).name === 'TimeoutError' ? `${who} took too long to answer.` : `${who} could not be reached.`);
@@ -46,6 +46,13 @@ export function orAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
     signal.addEventListener('abort', stop, { once: true });
     p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
   });
+}
+
+/** The two longest words of a title: enough to find its relations. */
+export function keyWords(title: string): string {
+  const words: string[] = title.replace(/\.\w{2,4}$/, '').match(/\p{L}{4,}/gu) ?? [];
+  const best = [...new Set(words)].filter((w) => !/^(sound|sounds|audio|recording|record|with|from|this|that|live|track|part|side|untitled|unknown|stereo|mono)$/i.test(w)).sort((a, b) => b.length - a.length).slice(0, 2);
+  return words.filter((w, i) => best.includes(w) && words.indexOf(w) === i).join(' ');
 }
 
 export const one = (v: unknown): string => (Array.isArray(v) ? String(v[0] ?? '') : v === undefined || v === null ? '' : String(v));

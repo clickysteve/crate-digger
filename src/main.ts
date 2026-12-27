@@ -6,14 +6,18 @@ import { Library, type Cut } from './app/library.ts';
 import { picture, pictureNow, kindPalette, type Picture } from './app/artwork.ts';
 import { Station, type OpenOptions } from './app/station.ts';
 import { CATEGORIES } from './model/categories.ts';
-import { DEFAULT_FILTERS, LENGTHS } from './model/filters.ts';
-import type { DigRecord, Filters } from './model/types.ts';
+import { DEFAULT_FILTERS, ERAS, LENGTHS, RARE, SOUNDS } from './model/filters.ts';
+import { Sifter, type Found } from './app/sifter.ts';
+import { Pads } from './audio/pads.ts';
+import { allows } from './model/licence.ts';
+import type { DigRecord, Filters, Lead } from './model/types.ts';
 import { isAbort } from './sources/http.ts';
-import { SOURCES } from './sources/registry.ts';
+import { sourceById, SOURCES } from './sources/registry.ts';
 import { haveModel } from './stems/splitter.ts';
 import type { Stem } from './stems/stems.ts';
 import { cratesView } from './ui/cratesView.ts';
 import { digView } from './ui/digView.ts';
+import { padsView } from './ui/padsView.ts';
 import { ask, h, link, select, toast } from './ui/dom.ts';
 import { RecordView } from './ui/recordView.ts';
 import { sleeveUrl } from './ui/sleeve.ts';
@@ -55,6 +59,10 @@ const landingFor = (r: DigRecord): number => {
   return landing.get(r.uid)!;
 };
 
+const sifter = new Sifter(digger, (r, at, signal) => station.prepare(r, { at }, signal), landingFor, filters.sound);
+/** records like one you liked, dug before anything else */
+let thread: { label: string; left: DigRecord[] } | null = null;
+
 const bars: (() => void)[] = [];
 function filterBar(withCategory: boolean): HTMLElement {
   const el = h('div', { class: 'filters' });
@@ -62,7 +70,11 @@ function filterBar(withCategory: boolean): HTMLElement {
     el.replaceChildren(
       select('Source', [{ id: 'any', label: 'Every archive' }, ...SOURCES.map((s) => ({ id: s.id, label: s.label }))], filters.source, (v) => setFilters({ source: v })),
       select('Length', LENGTHS, filters.length, (v) => setFilters({ length: v })),
+      select('Year', ERAS, filters.era, (v) => setFilters({ era: v })),
+      select('Heard', [{ id: 'any', label: 'Any amount' }, { id: 'rare', label: `${RARE} times or fewer` }], filters.heard, (v) => setFilters({ heard: v })),
       select('Rights', [{ id: 'reuse', label: 'Reuse OK only' }, { id: 'some', label: '+ check first, non-commercial' }, { id: 'any', label: '+ audition only' }], filters.rights, (v) => setFilters({ rights: v })),
+      // a search cannot listen to its results, so this one is for digging only
+      ...(withCategory ? [] : [select('Listen for', SOUNDS, filters.sound, (v) => setFilters({ sound: v }))]),
       ...(withCategory ? [select('Kind', [{ id: 'any', label: 'Anything' }, ...CATEGORY_OPTIONS], filters.category, (v) => setFilters({ category: v }))] : []),
     );
   };
@@ -73,10 +85,12 @@ function filterBar(withCategory: boolean): HTMLElement {
 
 
 function setFilters(f: Partial<Filters>): void {
-  const onlyKind = Object.keys(f).every((k) => k === 'category');
+  const onlyKind = Object.keys(f).every((k) => k === 'category' || k === 'sound');
   filters = { ...filters, ...f };
   localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
   digger.setFilters(filters);
+  sifter.reset(filters.sound);
+  thread = null;
   for (const b of bars) b();
   drawDig();
   if (onlyKind) search.redraw();
@@ -91,6 +105,10 @@ const dig = digView(filterBar(false), {
     setFilters({ category });
     void doDig();
   },
+  unfollow: () => {
+    thread = null;
+    void doDig();
+  },
 });
 const search = searchView(filterBar(true), { sources: SOURCES, filters: () => filters, current: () => station.record?.uid, open: (r) => void put(r, { at: 0, play: true }) });
 const crates = cratesView(lib, {
@@ -100,10 +118,13 @@ const crates = cratesView(lib, {
   downloadCut: (c) => void downloadKept(c),
 });
 const sources = sourcesView(SOURCES);
-const deck = stationView(station, lib, { keepRecord, keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), split: () => void splitOrStop(), reopen });
+const deck = stationView(station, lib, { keepRecord, keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), split: () => void splitOrStop(), reopen, leads, follow: (l) => void follow(l) });
+const pads = new Pads(station.deck, lib.samples);
+const padBoard = padsView(lib, pads);
+let view = 'dig';
 
 function drawDig(): void {
-  dig.update({ trail: trail.map((d) => d.record), filters, busy: digging, pos });
+  dig.update({ trail: trail.map((d) => d.record), filters, busy: digging, pos, heard: digging && !thread ? sifter.heard : 0, thread: thread && { label: thread.label, left: thread.left.length } });
 }
 
 async function put(r: DigRecord, o: OpenOptions): Promise<boolean> {
@@ -142,9 +163,34 @@ async function splitUp(): Promise<boolean> {
 }
 
 function splitOrStop(): void {
+  if (station.noAnalysis) return toast(station.noAnalysis, true);
   if (station.stems) station.join();
   else if (station.splitting) station.cancelSplit();
   else void splitUp();
+}
+
+async function leads(): Promise<Lead[]> {
+  const r = station.record;
+  return (r && (await sourceById(r.source)?.leads?.(r, { random: Math.random }))) || [];
+}
+
+/** Follow a thread from the record on the deck: what it leads to is dug first. */
+async function follow(lead: Lead): Promise<void> {
+  const from = station.record;
+  const source = from && sourceById(from.source);
+  if (!from || !source?.follow) return;
+  toast(`Following ${lead.label}…`);
+  try {
+    const met = new Set(trail.map((d) => d.record.uid));
+    // the thread was chosen by hand, so of the filters only the rights still hold
+    const left = (await source.follow(lead, filters, { random: Math.random })).filter((r) => r.uid !== from.uid && !met.has(r.uid) && allows(filters.rights, r.licence.rights));
+    if (station.record?.uid !== from.uid) return;
+    if (!left.length) return toast('That thread leads nowhere new under this rights filter.', true);
+    thread = { label: lead.label, left: left.slice(0, 12).map((r) => ({ ...r, crate: lead.label })) };
+    void doDig();
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
 }
 
 async function doDig(): Promise<void> {
@@ -158,14 +204,22 @@ async function doDig(): Promise<void> {
   try {
     // a record that will not play is skipped, not shown
     for (let tries = 0; tries < 4; tries++) {
-      const r = await digger.next();
-      if (mine !== press) return digger.putBack(r);
-      const at = landingFor(r);
+      const followed = thread?.left.shift();
+      const sifted: Found | null = !followed && filters.sound !== 'any' ? await sifter.next() : null;
+      const r = followed ?? sifted?.record ?? (await digger.next());
+      if (mine !== press) {
+        if (followed) thread?.left.unshift(followed);
+        else if (sifted) sifter.putBack(sifted);
+        else digger.putBack(r);
+        return;
+      }
+      if (followed) digger.see(r.uid);
+      const at = sifted?.at ?? landingFor(r);
       trail.push({ record: r, at });
       pos = trail.length - 1;
       drawDig();
       try {
-        const landed = await station.open(r, { at, play: true });
+        const landed = await station.open(r, { at, play: true, ...(sifted ? { ready: sifted.ready, sound: filters.sound } : {}) });
         if (landed) remember();
         break;
       } catch (e) {
@@ -196,7 +250,10 @@ function remember(): void {
 }
 
 function lookAhead(): void {
-  const next = pos === trail.length - 1 ? digger.queue[0] : undefined;
+  if (thread && !thread.left.length) thread = null;
+  const following = thread?.left[0];
+  if (!following && filters.sound !== 'any') return;
+  const next = pos === trail.length - 1 ? (following ?? digger.queue[0]) : undefined;
   if (!next || station.busy) return;
   station.prefetch(next, landingFor(next));
   void picture(next);
@@ -299,6 +356,7 @@ const VIEWS = [
   { id: 'dig', label: 'Record', el: h('div', { class: 'now' }, deck.el, dig.el) },
   { id: 'search', label: 'Search', el: search.el },
   { id: 'crates', label: 'My crates', el: crates.el },
+  { id: 'pads', label: 'Pads', el: padBoard.el },
   { id: 'sources', label: 'Sources', el: sources.el },
 ] as const;
 type ViewId = (typeof VIEWS)[number]['id'];
@@ -309,7 +367,12 @@ function show(id: ViewId): void {
     v.el.hidden = v.id !== id;
     tabs[i]!.setAttribute('aria-pressed', String(v.id === id));
   });
-  document.body.dataset.view = id;
+  document.body.dataset.view = view = id;
+  if (id !== 'pads') pads.stop();
+  else {
+    station.stop();
+    padBoard.draw();
+  }
   if (id === 'search') search.redraw();
   if (id === 'crates') crates.draw();
 }
@@ -374,7 +437,7 @@ document.querySelector('#app')!.append(
     { class: 'column' },
     h('header', {}, h('h1', {}, 'Crate Digger'), h('nav', {}, tabs), h('label', { class: 'volume' }, h('span', {}, 'Vol'), volume)),
     h('main', {}, VIEWS.map((v) => v.el)),
-    h('footer', {}, h('p', {}, 'Keys: D dig, ← → flip, Space play or stop, C cut, L loop, X split stems, 1-9 good bits, K keep record, S keep cut, W download'), h('a', { href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
+    h('footer', {}, h('p', {}, 'Keys: D dig, M more like this, ← → flip, Space play or stop, C cut, L loop, X split stems, 1-9 good bits, K keep record, S keep cut, W download'), h('a', { href: 'https://slopfactory.allmyfriendsaresynths.com/' }, 'Slop Factory')),
     h('div', { class: 'bar' }, onDeck, dig.button, deck.transport),
   ),
 );
@@ -383,8 +446,10 @@ digger.onqueue = () => {
   drawDig();
   if (!digging) lookAhead();
 };
+sifter.onheard = () => digging && drawDig();
 lib.onchange = () => {
   crates.draw();
+  if (view === 'pads') padBoard.draw();
   deck.kept();
 };
 station.onchange = (what) => {
@@ -405,11 +470,13 @@ document.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
   if (t.matches('input:not([type=range]), select, textarea')) return;
   const onButton = t.matches('button, a');
+  if (view === 'pads' && padBoard.key(e)) return e.preventDefault();
   const k = e.key.toLowerCase();
   const slide = t.matches('input[type=range]');
   if (k === ' ' && !onButton) {
     e.preventDefault();
-    if (station.deck.playing) station.stop();
+    if (view === 'pads') pads.stop();
+    if (station.deck.playing || view === 'pads') station.stop();
     else void station.playCut();
   } else if (k === 'd') void doDig();
   else if (k === 'arrowleft' && !slide) void flip(-1);
@@ -417,6 +484,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'c') void station.playCut();
   else if (k === 'l') station.setLoop(!station.loop);
   else if (k === 'x') splitOrStop();
+  else if (k === 'm') deck.more();
   else if (k === 'k') keepRecord();
   else if (k === 's') void keepCut();
   else if (k === 'w') void downloadCut();

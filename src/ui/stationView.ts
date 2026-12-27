@@ -5,6 +5,7 @@ import type { Station } from '../app/station.ts';
 import type { Library } from '../app/library.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
 import { categoryLabel } from '../model/categories.ts';
+import type { Lead } from '../model/types.ts';
 import { byline, stamp } from './bits.ts';
 import { h, link, toast } from './dom.ts';
 import { Waveform } from './waveform.ts';
@@ -18,6 +19,9 @@ export interface StationActions {
   downloadCut(only?: Stem): void;
   /** start splitting, or stop */
   split(): void;
+  /** threads from this record to others */
+  leads(): Promise<Lead[]>;
+  follow(l: Lead): void;
   /** put the same record on again, somewhere else or in another form */
   reopen(o: { at?: number; offset?: number; track?: number; hifi?: boolean }): void;
 }
@@ -67,6 +71,25 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   const keepRecord = h('button', { onclick: () => act.keepRecord(), title: 'Bookmark this record (K)' });
   const keepCut = h('button', { onclick: () => act.keepCut(), title: 'Save this cut to your crate (S)' }, 'Keep cut');
   const save = h('button', { class: 'primary', onclick: () => act.downloadCut(), title: 'Download this cut as a WAV (W)' }, 'Download WAV');
+  const leads = h('div', { class: 'leads', role: 'group', 'aria-label': 'More like this', hidden: true });
+  const more = h('button', { onclick: () => void pull(), title: 'Records by the same hand, from the same place or about the same thing (M)', 'aria-expanded': 'false' }, 'More like this');
+  async function pull(): Promise<void> {
+    const r = st.record;
+    if (!leads.hidden) return fold();
+    if (!r) return;
+    leads.hidden = false;
+    more.setAttribute('aria-expanded', 'true');
+    leads.replaceChildren(h('span', { class: 'dim' }, 'Looking for threads…'));
+    const found = await act.leads().catch(() => null);
+    if (st.record?.uid !== r.uid) return;
+    leads.replaceChildren(
+      ...(found?.length ? found.map((l) => h('button', { onclick: () => { fold(); act.follow(l); } }, l.label)) : [h('span', { class: 'dim' }, found ? 'Nothing here leads anywhere.' : 'The archive did not answer. Try again in a moment.')]),
+    );
+  }
+  function fold(): void {
+    leads.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+  }
   const needsAudio = [playRecord, playCut, keepCut, save];
 
   const splitButton = h('button', { onclick: () => (st.stems ? st.join() : act.split()) });
@@ -124,12 +147,14 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
         'div',
         { class: 'card-more' },
         keepRecord,
+        more,
         r.tracks && r.tracks.length > 1
           ? h('label', { class: 'field inline' }, h('span', {}, `Track (${r.tracks.length})`), h('select', { onchange: (e: Event) => act.reopen({ track: Number((e.target as HTMLSelectElement).value) }) }, r.tracks.map((t, i) => h('option', { value: String(i), selected: i === r.track }, `${i + 1}. ${t.name}${t.duration ? ` (${clock(t.duration)})` : ''}`))))
           : null,
         track?.lossless && st.loaded?.whole ? h('button', { class: 'toggle', 'aria-pressed': String(st.hifi), title: 'Swap the MP3 for the archive’s lossless copy', onclick: () => act.reopen({ hifi: !st.hifi }) }, `Lossless ${mb(track.lossless.bytes)}`.trim()) : null,
         r.description || r.licence.note ? h('details', {}, h('summary', {}, 'Sleeve notes'), r.description ? h('p', {}, r.description) : null, r.licence.note ? h('p', { class: 'dim' }, r.licence.note) : null) : null,
       ),
+      leads,
     );
   }
 
@@ -152,7 +177,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   function drawChips(): void {
     const on = st.passageOfCut();
     chips.replaceChildren(
-      ...(st.busy ? [] : st.passages.length ? [] : [h('span', { class: 'dim' }, st.loaded ? 'Nothing stood out. Drag across the waveform to make your own cut.' : '')]),
+      ...(st.busy ? [] : st.passages.length ? [] : [h('span', { class: 'dim' }, st.loaded ? st.noAnalysis ? `${st.noAnalysis} Drag across the waveform to make your own cut.` : 'Nothing stood out. Drag across the waveform to make your own cut.' : '')]),
       ...st.passages.map((p, i) =>
         h(
           'button',
@@ -192,10 +217,10 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
     for (const s of [...sliders, ...toggles]) s.sync();
     waves.classList.toggle('split', !!st.stems);
     lanes.hidden = !st.stems;
-    splitButton.disabled = !ready;
+    splitButton.disabled = !ready || !!st.noAnalysis;
     const pct = Math.round((st.splitting?.progress ?? 0) * 100);
     splitButton.textContent = st.stems ? 'Join stems' : st.splitting ? `Stop (${st.splitting.doing === 'model' ? 'fetching' : 'splitting'} ${pct}%)` : 'Split stems';
-    splitButton.title = st.stems ? 'Back to one waveform (X)' : 'Take drums, bass, vocals and the rest apart (X)';
+    splitButton.title = st.noAnalysis ? st.noAnalysis : st.stems ? 'Back to one waveform (X)' : 'Take drums, bass, vocals and the rest apart (X)';
     for (const r of laneRows) {
       r.on.setAttribute('aria-pressed', String(st.laneOn(r.s)));
       r.solo.setAttribute('aria-pressed', String(alone(r.s)));
@@ -215,6 +240,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
     transport,
     update(what: string): void {
       if (what === 'record') {
+        fold();
         drawCard();
         drawStrip();
         drawChips();
@@ -225,6 +251,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
       sync();
       if (what !== 'progress') wave.draw();
     },
+    more: () => void pull(),
     /** something changed in My Crates */
     kept: sync,
     selectPassage(i: number): void {

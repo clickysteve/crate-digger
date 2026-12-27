@@ -8,8 +8,9 @@
  */
 import { guessCategory } from '../model/categories.ts';
 import { licenceFromUrl } from '../model/licence.ts';
+import { RARE } from '../model/filters.ts';
 import type { Art, Crate, DigRecord, Filters, RightsFilter, Source } from '../model/types.ts';
-import { getJson, httpsUrl, pick, plainText, shuffle, SourceError } from './http.ts';
+import { getJson, httpsUrl, keyWords, pick, plainText, shuffle, SourceError } from './http.ts';
 
 const WHO = 'Freesound';
 
@@ -103,13 +104,16 @@ let spent = false;
 
 const OV_LICENCES: Record<RightsFilter, string> = { reuse: 'cc0,pdm,by,by-sa', some: 'cc0,pdm,by,by-sa,by-nc,by-nc-sa,sampling+', any: '' };
 
-async function find(words: string, filters: Filters, page: number, crate: Crate | undefined, sort: string, signal?: AbortSignal) {
+async function find(words: string, filters: Filters, page: number, crate: Crate | undefined, sort: string, signal?: AbortSignal, user?: string) {
   const token = getToken();
   if (token) {
     const p = new URLSearchParams({ query: words, page: String(page + 1), page_size: '24', sort, fields: 'id,name,username,license,duration,created,description,tags,num_downloads,url,previews' });
-    if (filters.length === 'short') p.set('filter', 'duration:[0.05 TO 30]');
-    if (filters.length === 'medium') p.set('filter', 'duration:[30 TO 300]');
-    if (filters.length === 'long') p.set('filter', 'duration:[300 TO *]');
+    const only = user ? [`username:"${user.replace(/"/g, '')}"`] : [];
+    if (filters.length === 'short') only.push('duration:[0.05 TO 30]');
+    if (filters.length === 'medium') only.push('duration:[30 TO 300]');
+    if (filters.length === 'long') only.push('duration:[300 TO *]');
+    if (filters.heard === 'rare') only.push(`num_downloads:[0 TO ${RARE}]`);
+    if (only.length) p.set('filter', only.join(' '));
     try {
       const r = await getJson<{ count: number; next: string | null; results: FsSound[] }>(WHO, `https://freesound.org/apiv2/search/text/?${p}`, signal, { Authorization: `Token ${token}` });
       return { records: r.results.map((s) => recordFromSound(s, crate)), total: r.count, more: !!r.next };
@@ -146,6 +150,9 @@ export function spectrumOf(previewUrl: string): string | undefined {
 
 export const freesoundCanDig = (): boolean => !!getToken() || !spent;
 
+// the only date a sound has is when it was uploaded, and the site opened in 2005
+for (const c of CRATES) c.years = [2005, 9999];
+
 export const freesound: Source = {
   id: 'freesound',
   label: 'Freesound',
@@ -155,6 +162,7 @@ export const freesound: Source = {
   access: 'Works without an account for about ten searches a day (through Openverse). With your own free API token there is no such limit. Audio is the high-quality MP3 preview; the original file is on the sound’s page.',
   crates: CRATES,
   ready: () => ({ ok: true }),
+  counts: () => !!getToken(),
 
   async search(text, filters, page, { signal }) {
     const r = await find(text.trim(), filters, page, undefined, 'score', signal);
@@ -167,6 +175,16 @@ export const freesound: Source = {
     const page = getToken() ? Math.floor(random() * 3) : 0;
     const r = await find(pick(c.words, random), filters, page, c, pick(['downloads_asc', 'created_asc', 'created_desc', 'score'], random), signal);
     return shuffle(r.records, random);
+  },
+
+  async leads(record) {
+    const words = keyWords(record.title);
+    return [...(getToken() ? [{ label: `By ${record.creator}`, q: `user:${record.creator}` }] : []), ...(words ? [{ label: `“${words}”`, q: words }] : [])];
+  },
+
+  async follow(lead, filters, { signal, random }) {
+    const user = /^user:(.+)/.exec(lead.q)?.[1];
+    return shuffle((await find(user ? '' : lead.q, filters, 0, undefined, user ? 'downloads_asc' : 'score', signal, user)).records, random);
   },
 
   async art(record): Promise<Art | null> {
