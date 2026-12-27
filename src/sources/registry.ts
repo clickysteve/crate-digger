@@ -7,8 +7,10 @@ import { files } from './files.ts';
 import { freesound } from './freesound.ts';
 import { SourceError } from './http.ts';
 import { nasa } from './nasa.ts';
+import { samples } from './samples.ts';
+import { zenodo } from './zenodo.ts';
 
-export const SOURCES: readonly Source[] = [archive, commons, freesound, nasa, bbc];
+export const SOURCES: readonly Source[] = [archive, commons, freesound, zenodo, samples, nasa, bbc];
 
 export const sourceById = (id: SourceId): Source | undefined => (id === files.id ? files : SOURCES.find((s) => s.id === id));
 

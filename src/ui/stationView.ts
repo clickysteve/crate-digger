@@ -5,7 +5,7 @@ import type { Station } from '../app/station.ts';
 import type { Library } from '../app/library.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
 import { categoryLabel } from '../model/categories.ts';
-import type { AudioFile, Lead } from '../model/types.ts';
+import type { AudioFile } from '../model/types.ts';
 import { isOwnFile } from '../sources/files.ts';
 import { byline, stamp } from './bits.ts';
 import { h, link, toast } from './dom.ts';
@@ -22,9 +22,10 @@ export interface StationActions {
   saveRecording(file: AudioFile, progress: (fraction: number) => void): Promise<void>;
   /** start splitting, or stop */
   split(): void;
-  /** threads from this record to others */
-  leads(): Promise<Lead[]>;
-  follow(l: Lead): void;
+  /** find others that sound like the selection */
+  more(): void;
+  /** where what is found is shown */
+  kindred: HTMLElement;
   /** put the same record on again, somewhere else or in another form */
   reopen(o: { at?: number; offset?: number; track?: number; hifi?: boolean }): void;
 }
@@ -74,26 +75,8 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   const keepRecord = h('button', { onclick: () => act.keepRecord(), title: 'Bookmark this record (K)' });
   const keepCut = h('button', { onclick: () => act.keepCut(), title: 'Save this cut to your crate (S)' }, 'Keep cut');
   const save = h('button', { class: 'primary', onclick: () => act.downloadCut(), title: 'Download this cut as a WAV (W)' }, 'Download WAV');
-  const leads = h('div', { class: 'leads', role: 'group', 'aria-label': 'More like this', hidden: true });
-  const more = h('button', { onclick: () => void pull(), title: 'Records by the same hand, from the same place or about the same thing (M)', 'aria-expanded': 'false' }, 'More like this');
-  async function pull(): Promise<void> {
-    const r = st.record;
-    if (!leads.hidden) return fold();
-    if (!r) return;
-    leads.hidden = false;
-    more.setAttribute('aria-expanded', 'true');
-    leads.replaceChildren(h('span', { class: 'dim' }, 'Looking for threads…'));
-    const found = await act.leads().catch(() => null);
-    if (st.record?.uid !== r.uid) return;
-    leads.replaceChildren(
-      ...(found?.length ? found.map((l) => h('button', { onclick: () => { fold(); act.follow(l); } }, l.label)) : [h('span', { class: 'dim' }, found ? 'Nothing here leads anywhere.' : 'The archive did not answer. Try again in a moment.')]),
-    );
-  }
-  function fold(): void {
-    leads.hidden = true;
-    more.setAttribute('aria-expanded', 'false');
-  }
-  const needsAudio = [playRecord, playCut, keepCut, save];
+  const more = h('button', { onclick: () => act.more(), title: 'Listen to your selection and find recordings that sound like it (M)' }, 'More like this');
+  const needsAudio = [more, playRecord, playCut, keepCut, save];
 
   const splitButton = h('button', { onclick: () => (st.stems ? st.join() : act.split()) });
   const setLane = (s: Stem, on: boolean): void => {
@@ -124,7 +107,7 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
   );
   const transport = h('div', { class: 'transport' }, playCut, playRecord, save, keepCut);
   const idle = h('div', { class: 'idle' }, h('p', { class: 'title' }, 'Something you have never heard'), h('p', {}, 'Real recordings from public archives, in no particular order. Press Dig and one will turn up, with the needle already on the part that sounds most interesting.'));
-  const el = h('section', { class: 'station', id: 'station', 'aria-label': 'On the deck' }, idle, card, deckArea);
+  const el = h('section', { class: 'station', id: 'station', 'aria-label': 'On the deck' }, idle, card, act.kindred, deckArea);
 
   /** One button for each copy the archive has. */
   function saver(f: AudioFile): HTMLElement {
@@ -157,13 +140,13 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
         { class: 'card-rights' },
         stamp(r),
         h('span', {}, r.licence.url ? link(r.licence.url, r.licence.label, 'lic') : h('span', { class: 'lic' }, r.licence.label), r.licence.conditions.length ? `. ${r.licence.conditions.join('. ')}.` : '. No conditions.'),
-        h('button', { onclick: () => void navigator.clipboard.writeText(creditLine(r)).then(() => toast('Credit line copied.'), () => toast('The browser would not allow copying.', true)) }, 'Copy credit'),
+        h('button', { class: 'attribution', title: 'Title, author, source and licence, ready to paste', onclick: () => void navigator.clipboard.writeText(creditLine(r)).then(() => toast('Attribution copied.'), () => toast('The browser would not allow copying.', true)) }, 'Copy attribution'),
       ),
       h(
         'div',
         { class: 'card-more' },
         keepRecord,
-        isOwnFile(r) ? null : more,
+        more,
         ...(track && !isOwnFile(r) ? [saver(track), track.lossless ? saver(track.lossless) : null] : []),
         r.tracks && r.tracks.length > 1
           ? h('label', { class: 'field inline' }, h('span', {}, `Track (${r.tracks.length})`), h('select', { onchange: (e: Event) => act.reopen({ track: Number((e.target as HTMLSelectElement).value) }) }, r.tracks.map((t, i) => h('option', { value: String(i), selected: i === r.track }, `${i + 1}. ${t.name}${t.duration ? ` (${clock(t.duration)})` : ''}`))))
@@ -171,7 +154,6 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
         track?.lossless && st.loaded?.whole ? h('button', { class: 'toggle', 'aria-pressed': String(st.hifi), title: 'Swap the MP3 for the archive’s lossless copy', onclick: () => act.reopen({ hifi: !st.hifi }) }, `Lossless ${mb(track.lossless.bytes)}`.trim()) : null,
         r.description || r.licence.note ? h('details', {}, h('summary', {}, 'Sleeve notes'), r.description ? h('p', {}, r.description) : null, r.licence.note ? h('p', { class: 'dim' }, r.licence.note) : null) : null,
       ),
-      leads,
     );
   }
 
@@ -257,7 +239,6 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
     transport,
     update(what: string): void {
       if (what === 'record') {
-        fold();
         drawCard();
         drawStrip();
         drawChips();
@@ -268,7 +249,6 @@ export function stationView(st: Station, lib: Library, act: StationActions) {
       sync();
       if (what !== 'progress' && what !== 'tempo') wave.draw();
     },
-    more: () => void pull(),
     /** something changed in My Crates */
     kept: sync,
     selectPassage(i: number): void {

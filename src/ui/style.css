@@ -113,6 +113,7 @@ main { flex: 1; padding: 14px 0 18px; }
 .facts { margin-top: 3px; }
 .card-rights { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; margin-top: 7px; }
 .card-rights > span:nth-child(2) { flex: 1 1 200px; }
+.card-rights .attribution { padding: 0 10px; border: 2px solid var(--ink); font-weight: 800; }
 .card-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 18px; }
 .card-more select { max-width: 230px; }
 .card-more details[open] { flex: 1 0 100%; }
@@ -186,6 +187,13 @@ summary { font-weight: 700; font-size: 17px; line-height: 28px; cursor: pointer;
 
 .leads { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 4px; padding: 4px 0; border-top: 1px solid var(--rule); }
 .leads button { color: var(--accent); }
+.kindred { margin: 8px 0 10px; padding-top: 6px; border-top: 2px solid var(--ink); }
+.kindred[hidden] { display: none; }
+.kindred-top { display: flex; justify-content: space-between; align-items: baseline; }
+.kindred h3 { color: var(--accent); font-size: 17px; font-weight: 800; }
+.kindred ul { max-height: 306px; overflow-y: auto; }
+.kindred .row-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kindred .row-text .why { color: var(--ink); }
 .leads[hidden], .thread[hidden] { display: none; }
 .thread { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin-bottom: 4px; }
 
@@ -288,7 +296,7 @@ dialog::backdrop { background: rgb(20 19 15 / 0.72); }
   .dig { min-height: 96px; padding: 6px 10px; }
   .dig b { font-size: 44px; }
   .dig span { font-size: 13px; }
-  .transport button { padding: 0 6px; font-size: 16px; }
+  .transport button { padding: 0 4px; font-size: 15px; }
   .pad { min-height: 104px; padding: 6px; }
   .pad b { font-size: 14px; }
   .chips:has(.chip:nth-child(5)) { display: block; }

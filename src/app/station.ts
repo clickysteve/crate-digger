@@ -3,7 +3,7 @@ import { WorkerTransformRunner, type AudioData } from '@slopfactory/core/dsp';
 import transformWorkerUrl from '@slopfactory/core/transform-worker.js?url';
 import type { Analysis, Passage } from '../audio/analyse.ts';
 import { analyseInBackground, tempoInBackground } from '../audio/analyser.ts';
-import { cutLength, defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
+import { boostOf, cutLength, defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
 import { loadTrack, WHOLE_SECONDS, type Loaded } from '../audio/loader.ts';
 import { Deck } from '../audio/player.ts';
 import { sounds } from '../model/filters.ts';
@@ -289,6 +289,7 @@ export class Station {
     this.cut = repairCut(next, duration);
     this.retime();
     this.onchange('cut');
+    if (c.normalise !== undefined && this.deck.playing?.what === 'recording') this.deck.boost = boostOf(this.source, this.cut);
     if (this.deck.playing?.what === 'cut') {
       if (this.redo) clearTimeout(this.redo);
       this.redo = setTimeout(() => {
@@ -356,7 +357,7 @@ export class Station {
   async playFrom(t: number): Promise<void> {
     if (!this.loaded) return;
     this.take++;
-    await this.deck.play(this.source, 'recording', { from: Math.max(0, Math.min(t, this.loaded.audio.duration - 0.05)) });
+    await this.deck.play(this.source, 'recording', { from: Math.max(0, Math.min(t, this.loaded.audio.duration - 0.05)), boost: boostOf(this.source, this.cut) });
   }
 
   /** Give up on a record that is still loading. */

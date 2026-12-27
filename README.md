@@ -3,8 +3,8 @@
 **Dig through real archives for sounds you would never have searched for.** From the Slop Factory.
 
 Press **Dig**. A recording comes up from somewhere in the Internet Archive, Wikimedia Commons,
-Freesound, NASA or the BBC: a 1904 wax cylinder, a shortwave log, a hydro plant shutting down. The needle
-drops on the part that sounds most interesting, and loops it. Keep it, cut a piece out of it, or dig again.
+Freesound, Zenodo, NASA or the BBC: a 1904 wax cylinder, a shortwave log, a hydro plant shutting down. The
+needle drops on the part that sounds most interesting, and loops it. Keep it, cut a piece out of it, or dig again.
 
 ![An Edison cylinder on the deck, over the archive's spectrogram of it](docs/screenshot.png)
 
@@ -15,19 +15,19 @@ where it lies. The right half is the back of the sleeve, printed in a colour tak
 
 | | |
 |---|---|
-| **Dig** | Something at random from one of 45 crates. It never repeats a record, avoids two in a row from one crate, and reaches for the seldom heard. Press again to skip one that is slow to load. |
+| **Dig** | Something at random from one of 53 crates. It never repeats a record, avoids two in a row from one crate, and reaches for the seldom heard. Press again to skip one that is slow to load. |
 | **Dig in** | Nine kinds, from Wax & shellac to Old films, if you want to steer. |
 | **Filters** | Source, length, year, rights, and *Heard 50 times or fewer*. *Listen for* a beat (in a range of tempos), single hits or held textures: records are fetched and listened to until one has it, so this kind of dig takes longer. |
-| **More like this** | Threads from the record on the deck: recorded nearby, by the same hand, on the same subject, from the same year. Pick one and the next dozen digs follow it. |
+| **More like this** | Listens to your selection, says what it hears, then listens to up to 32 other recordings and lists the ones that sound nearest, each opened at the part that matched. Under those are threads by tag instead: recorded nearby, by the same hand, on the same subject. Pick one and the next dozen digs follow it. |
 | **Search** | Every archive at once, each reporting for itself. *Throw a dart* picks a word for you. |
-| **Open** | Paste the link of a recording at any of the five archives (here, or in Search), or open a sound file of your own, from the button or by dropping it on the page. Your files are never uploaded. *Keep record* stores a copy in this browser. Freesound links need your own API token. |
+| **Open** | Paste the link of a recording at any of the archives (here, or in Search), or open a sound file of your own, from the button or by dropping it on the page. Your files are never uploaded. *Keep record* stores a copy in this browser. Freesound links need your own API token. |
 | **Save** | The whole recording, as the archive has it: the MP3, and the lossless copy when there is one. |
 | **The record** | Click the grooves to drop the needle, drag along them to cut, click inside the cut to hear it from there, click the label to see the whole picture. |
 | **The good bits** | Up to a dozen passages found for you: rhythms (with a BPM), isolated hits, held textures, changes of character. |
-| **Cut** | Drag on the record or the straight waveform, then trim, fade, normalise, reverse, and pitch by tape speed or with the length kept. Click inside the cut to hear it from there, or outside it to run the recording on. Playback is what the export will be. |
+| **Cut** | Drag on the record or the straight waveform, then trim, fade, normalise, reverse, and pitch by tape speed or with the length kept. Click inside the cut to hear it from there, or outside it to run the recording on, at the same level. Playback of the cut is what the export will be. |
 | **Tempo** | Any selection with a steady beat shows its BPM, found from the stems that are on, and it goes at the front of the file name. Single bars of a busy break can fool it, so check the number shown. |
 | **Split stems** | Takes the recording apart into drums, bass, vocals and the rest: four waveforms, one cut across them. Switch lanes off, solo one, or save any of them alone. Passages are found again in whatever is left on. |
-| **Download WAV** | 16-bit, named with its tempo and source, with the credit, licence and origin written into the file's own tags. |
+| **Download WAV** | 16-bit, named with its tempo and source, with the credit, licence and origin written into the file's own tags. *Copy attribution* puts the same line on the clipboard. |
 | **Pads** | The cuts in the open crate on a sampler's grid, sixteen to a bank, one-shot or looped. Play them from the keyboard, or by touch. |
 | **My crates** | Keep records and cuts in named crates. Export one as a ZIP of WAVs with `CREDITS.txt` and `crate.json`. |
 
@@ -80,6 +80,21 @@ about that are unanswered there. The ONNX conversion is labelled Apache-2.0. Che
 charging for anything built on this. Demucs, which sounds better, was left out because its author
 says its weights are for research only.
 
+## More like this
+
+The listening is done in your browser by [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet),
+Google's model of 521 everyday kinds of sound. The first use fetches about 8 MB from this site.
+Nothing you play is sent anywhere.
+
+- The names it gives choose what to search the archives for. The order comes from comparing the sounds.
+- "Very close" means close to its ear, which knows a frog from a train but not one key from another.
+- Very short or unusual sounds are often misnamed. A selection of a second or more works best.
+- The BBC does not allow computer analysis, so its sounds are neither matched nor suggested.
+
+`public/models/yamnet.onnx` is Google's published model (Apache-2.0) converted by
+`scripts/yamnet-to-onnx.mjs`, with its weights unchanged. Google's own web package was not used
+because it reports usage to Google.
+
 ## The archives
 
 Your browser talks to each directly. There is no server, account or key in this project.
@@ -89,15 +104,18 @@ Your browser talks to each directly. There is no server, account or key in this 
 | **Internet Archive** | Open search, metadata and download APIs | Its random sort is cached, so digging picks random pages of varied sort orders, including least downloaded first. Films are listed as sound because their soundtracks are kept as MP3s; silent ones are skipped. |
 | **Wikimedia Commons** | Open MediaWiki API | Search is sometimes too busy; digging then falls back to category listings. With a year chosen it digs in the categories that file audio by year. |
 | **Freesound** | Through [Openverse](https://openverse.org/), without an account | About **ten searches a day**. Paste your own free [Freesound API key](https://freesound.org/apiv2/apply) under *Sources* for proper access; it stays in this browser. Audio is the high-quality preview: originals need a login. |
+| **Zenodo** | Open API | Recordings published with research, under whatever licence the author chose, mostly CC BY. Many are very long WAVs, which are read in part. |
+| **CC0 sample libraries** | Files on GitHub | Single notes from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) and [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE), one instrument to a record. The list is made by `scripts/index-samples.mjs`, at one fixed commit of each. |
 | **NASA** | Open Images API | Mostly podcasts, which are filtered out. Its CDN holds some files in a form browsers may not read; those are passed over, and show up as CORS errors in the console. |
 | **BBC Sound Effects** | The open search behind [its website](https://sound-effects.bbcrewind.co.uk/) | [Its licence](https://sound-effects.bbcrewind.co.uk/licensing) covers personal, education and research use, with credit, and nothing commercial. It is only dug when the rights filter lets non-commercial through. Computer analysis needs the BBC's permission, so its sounds are never searched for good bits or split into stems. The search is not a documented API and could change. |
 
 Of a recording longer than six minutes, only about three are fetched, from wherever the needle
-drops (less from a slow server). *Drop the needle* goes somewhere else. This needs MP3.
+drops (less from a slow server). *Drop the needle* goes somewhere else. This needs MP3, or WAV.
 
 Looked at and left out: **Library of Congress** (its API sits behind a bot check), **iNaturalist**,
 **Observation.org**, **xeno-canto** and **Jamendo** (audio not readable from other sites), **ccMixter**
-(nor its search), and **Europeana** and the **Smithsonian** (every user would need a key).
+(nor its search), **DigitalNZ** and **OSF** (nor theirs), and **Europeana** and the
+**Smithsonian** (every user would need a key). **Radio Aporee** is here already, through the Internet Archive.
 
 ### The pictures
 
@@ -156,6 +174,6 @@ copied unchanged into `src/vendor/goodbits` with their hashes, which a test chec
 Type is Avenir Next Condensed where the system has it (Macs do), and otherwise
 [Jost](https://indestructibletype.com/Jost.html) (SIL Open Font Licence), which is included.
 
-The stem model runs on [ONNX Runtime Web](https://onnxruntime.ai) (MIT).
+The stem and listening models run on [ONNX Runtime Web](https://onnxruntime.ai) (MIT).
 
 MIT. The recordings belong to whoever made them.

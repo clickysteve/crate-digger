@@ -40,7 +40,7 @@ describe('filters', () => {
     expect(ids({}).some((i) => i.startsWith('b-'))).toBe(false);
     expect(ids({ rights: 'some' })).toContain('b-machines');
     expect(ids({ rights: 'some', sound: 'beat' })).not.toContain('b-machines');
-    expect(new Set(eligible(SOURCES, { ...F, heard: 'rare' }).map((e) => e.source.id))).toEqual(new Set(['archive']));
+    expect(new Set(eligible(SOURCES, { ...F, heard: 'rare' }).map((e) => e.source.id))).toEqual(new Set(['archive', 'zenodo']));
   });
 });
 

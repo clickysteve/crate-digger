@@ -4,7 +4,8 @@ import { DEFAULT_FILTERS } from '../../src/model/filters.ts';
 import { recordFromLink, SOURCES } from '../../src/sources/registry.ts';
 
 // Freesound is left out: anonymous access is about ten searches a day, and the app needs them more
-for (const s of SOURCES.filter((x) => x.id !== 'freesound')) {
+// Zenodo is left out too: it answers browsers and refuses programs like this one, so look at it in the app
+for (const s of SOURCES.filter((x) => !['freesound', 'zenodo'].includes(x.id))) {
   it.concurrent(`${s.label} answers a dig with something playable`, async () => {
     const ctx = { random: Math.random };
     const found = await s.dig(s.crates[0]!, DEFAULT_FILTERS, ctx);

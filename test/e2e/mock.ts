@@ -62,6 +62,7 @@ export async function archives(page: Page, items: Item[], filters: Record<string
   await page.route(/^https:/, (r) => r.abort());
   await page.route('https://commons.wikimedia.org/**', (r) => json(r, { query: { pages: {} } }));
   await page.route('https://images-api.nasa.gov/**', (r) => json(r, { collection: { items: [], metadata: { total_hits: 0 } } }));
+  await page.route('https://zenodo.org/api/**', (r) => json(r, { hits: { total: 0, hits: [] } }));
   await page.route('https://api.openverse.org/**', (r) => r.fulfill({ status: 429, json: {}, headers: CORS }));
   await page.route('https://en.wikipedia.org/**', (r) => json(r, { query: { pages: {} } }));
   await page.route('https://sound-effects-api.bbcrewind.co.uk/**', (r) =>

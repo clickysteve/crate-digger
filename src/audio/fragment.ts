@@ -91,5 +91,13 @@ export async function renderCut(audio: AudioData, c: CutSettings, transform: Tra
   return out;
 }
 
+/** What normalising does to this stretch, so the rest of the recording can be heard at the same level. */
+export function boostOf(audio: AudioData, c: CutSettings): number {
+  if (!c.normalise) return 1;
+  const a = Math.round(c.start * audio.sampleRate);
+  const peak = peakOf(audio.channels.map((ch) => ch.subarray(a, Math.max(a + 1, Math.round(c.end * audio.sampleRate)))));
+  return peak > 1e-5 ? 10 ** (NORMALISE_DB / 20) / peak : 1;
+}
+
 /** How long the rendered cut will be. */
 export const cutLength = (c: CutSettings): number => (c.end - c.start) * (c.pitchMode === 'tape' ? 2 ** (-c.pitch / 12) : 1);

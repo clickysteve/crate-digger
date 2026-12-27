@@ -2,12 +2,14 @@ import './ui/style.css';
 import { cutFileName, recordingFileName, sourceName } from './app/credits.ts';
 import { Digger } from './app/digger.ts';
 import { crateZip, cutToWav, download, fetchRecording } from './app/exporter.ts';
+import { seek, type Match } from './app/kindred.ts';
 import { Library, type Cut } from './app/library.ts';
 import { picture, pictureNow, kindPalette, type Picture } from './app/artwork.ts';
 import { Station, type OpenOptions } from './app/station.ts';
 import { CATEGORIES } from './model/categories.ts';
 import { DEFAULT_FILTERS, ERAS, LENGTHS, RARE, SOUNDS } from './model/filters.ts';
 import { Sifter, type Found } from './app/sifter.ts';
+import { defaultCut } from './audio/fragment.ts';
 import { Pads } from './audio/pads.ts';
 import { allows } from './model/licence.ts';
 import type { AudioFile, DigRecord, Filters, Lead } from './model/types.ts';
@@ -18,6 +20,7 @@ import { recordFromLink, sourceById, SOURCES } from './sources/registry.ts';
 import { haveModel } from './stems/splitter.ts';
 import type { Stem } from './stems/stems.ts';
 import { cratesView } from './ui/cratesView.ts';
+import { kindredView } from './ui/kindredView.ts';
 import { digView } from './ui/digView.ts';
 import { padsView } from './ui/padsView.ts';
 import { ask, h, link, select, toast } from './ui/dom.ts';
@@ -123,7 +126,8 @@ const crates = cratesView(lib, {
   downloadCut: (c) => void downloadKept(c),
 });
 const sources = sourcesView(SOURCES);
-const deck = stationView(station, lib, { keepRecord: () => void keepRecord(), keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), saveRecording, split: () => void splitOrStop(), reopen, leads, follow: (l) => void follow(l) });
+const kindred = kindredView({ open: (m) => void openMatch(m), follow: (l) => void follow(l), close: closeKindred });
+const deck = stationView(station, lib, { keepRecord: () => void keepRecord(), keepCut: () => void keepCut(), downloadCut: (only) => void downloadCut(only), saveRecording, split: () => void splitOrStop(), reopen, more: () => void moreLikeThis(), kindred: kindred.el });
 const pads = new Pads(station.deck, lib.samples);
 const padBoard = padsView(lib, pads);
 let view = 'dig';
@@ -230,9 +234,54 @@ function splitOrStop(): void {
   else void splitUp();
 }
 
-async function leads(): Promise<Lead[]> {
-  const r = station.record;
-  return (r && (await sourceById(r.source)?.leads?.(r, { random: Math.random }))) || [];
+/** the search for sounds like the one on the deck, while there is one */
+let seeking: AbortController | null = null;
+let showKindred: () => void = () => {};
+
+function closeKindred(): void {
+  seeking?.abort();
+  seeking = null;
+  showKindred = () => {};
+  kindred.close();
+}
+
+/** Listen to the selection, then to what might be like it. */
+async function moreLikeThis(): Promise<void> {
+  if (seeking) return closeKindred();
+  const { record, loaded, cut } = station;
+  if (!record || !loaded) return;
+  const mine = (seeking = new AbortController());
+  const { signal } = mine;
+  kindred.begin();
+  void Promise.resolve(sourceById(record.source)?.leads?.(record, { random: Math.random, signal })).then((l) => !signal.aborted && kindred.tags(l ?? []), () => {});
+  if (station.noAnalysis) return kindred.say(`${station.noAnalysis} So this one cannot be listened to for you, but it can be followed by its tags.`);
+  const passage = station.passageOfCut();
+  try {
+    await seek(
+      { record, audio: station.source, start: cut.start, end: cut.end, bpm: passage?.bpm ?? station.tempo, ...(passage ? { kind: passage.kind } : {}) },
+      { sources: SOURCES, rights: filters.rights, met: new Set(trail.map((d) => d.record.uid)), prepare: (r, at, s) => station.prepare(r, { at }, s) },
+      signal,
+      (p) => {
+        showKindred = () => kindred.show(p, station.record?.uid);
+        showKindred();
+      },
+    );
+  } catch (e) {
+    if (!signal.aborted) kindred.say(`It could not be listened to: ${(e as Error).message}`);
+  }
+}
+
+/** Put on something that sounded alike, at the part that did. */
+async function openMatch(m: Match): Promise<void> {
+  const mine = ++press;
+  digging = false;
+  const known = trail.findIndex((d) => d.record.uid === m.record.uid);
+  if (known < 0) trail.push({ record: m.record, at: 0, offset: m.offset });
+  pos = known < 0 ? trail.length - 1 : known;
+  digger.see(m.record.uid);
+  drawDig();
+  void station.deck.wake();
+  if ((await put(m.record, { offset: m.offset, cut: defaultCut(m.place.start, m.place.end), play: true })) && mine === press) remember();
 }
 
 /** Follow a thread from the record on the deck: what it leads to is dug first. */
@@ -240,6 +289,7 @@ async function follow(lead: Lead): Promise<void> {
   const from = station.record;
   const source = from && sourceById(from.source);
   if (!from || !source?.follow) return;
+  closeKindred();
   toast(`Following ${lead.label}…`);
   try {
     const met = new Set(trail.map((d) => d.record.uid));
@@ -255,6 +305,7 @@ async function follow(lead: Lead): Promise<void> {
 }
 
 async function doDig(): Promise<void> {
+  closeKindred();
   const mine = ++press;
   digging = true;
   drawDig();
@@ -528,6 +579,7 @@ station.onchange = (what) => {
   if (what !== 'progress') record.draw();
   deck.update(what);
   if (what === 'record') {
+    showKindred();
     onDeck.textContent = station.record ? `On the deck: ${station.record.title}` : '';
     if (station.loaded) record.landed();
     void dress();
@@ -555,7 +607,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'c') void station.playCut();
   else if (k === 'l') station.setLoop(!station.loop);
   else if (k === 'x') splitOrStop();
-  else if (k === 'm') deck.more();
+  else if (k === 'm') void moreLikeThis();
   else if (k === 'k') void keepRecord();
   else if (k === 'o') {
     // or the O would be typed into the box it opens

@@ -14,6 +14,8 @@ export const WHOLE_SECONDS = 360;
 export const WINDOW_SECONDS = 180;
 const MAX_WINDOW_BYTES = 9 * 1024 * 1024;
 const MAX_WHOLE_BYTES = 80 * 1024 * 1024;
+/** a WAV up to this size is fetched whole */
+const BIG_WAV = 40 * 1024 * 1024;
 const STALL = 60_000;
 /** when a server is slow, a long recording's window is cut short once this much has arrived */
 const PATIENCE = 5000;
@@ -59,6 +61,52 @@ export function planWindow(bytes: number, seconds: number, opts: { at?: number; 
   const offset = Math.max(0, Math.min(last, opts.offset ?? (opts.at ?? 0) * last));
   const from = Math.floor(offset * rate);
   return { whole: false, from, to: Math.min(bytes - 1, Math.floor(from + span * rate)), offset };
+}
+
+/** Where the samples of a WAV start and what they are, from its first bytes; null if it is not plain PCM. */
+export function wavHead(b: Uint8Array): { fmt: Uint8Array; data: number; block: number; rate: number } | null {
+  const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const id = (i: number): string => String.fromCharCode(...b.subarray(i, i + 4));
+  if (b.length < 44 || !/^R(IFF|F64)$/.test(id(0)) || id(8) !== 'WAVE') return null;
+  let fmt: Uint8Array | null = null;
+  for (let i = 12; i + 8 <= b.length; ) {
+    const size = d.getUint32(i + 4, true);
+    if (id(i) === 'fmt ') fmt = b.slice(i, i + 8 + size);
+    if (id(i) === 'data') {
+      if (!fmt || fmt.length < 24) return null;
+      const f = new DataView(fmt.buffer);
+      const [kind, block, rate] = [f.getUint16(8, true), f.getUint16(20, true), f.getUint32(12, true)];
+      return [1, 3, 0xfffe].includes(kind) && block && rate ? { fmt, data: i + 8, block, rate } : null;
+    }
+    i += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+/** Part of a very long WAV, made into a WAV of its own. */
+async function wavWindow(url: string, bytes: number, opts: LoadOptions): Promise<{ wav: Uint8Array; offset: number; total: number } | null> {
+  const head = wavHead((await read(url, { ...opts, progress: undefined }, [0, 131_071])).bytes);
+  if (!head) return null;
+  const perSecond = head.block * head.rate;
+  const total = (bytes - head.data) / perSecond;
+  const span = Math.min(WINDOW_SECONDS, BIG_WAV / perSecond, total);
+  const last = total - span;
+  // to the sample, so coming back to a place finds exactly the same sound
+  const frame = Math.round(Math.max(0, Math.min(last, opts.offset ?? (opts.at ?? 0) * last)) * head.rate);
+  const from = head.data + frame * head.block;
+  const got = (await read(url, opts, [from, Math.min(bytes, from + Math.floor(span * head.rate) * head.block) - 1], perSecond * Math.max(ENOUGH_SECONDS, (opts.need ?? 0) + 2))).bytes;
+  const body = got.subarray(0, got.length - (got.length % head.block));
+  const wav = new Uint8Array(12 + head.fmt.length + 8 + body.length);
+  const d = new DataView(wav.buffer);
+  const put = (s: string, at: number): void => wav.set([...s].map((c) => c.charCodeAt(0)), at);
+  put('RIFF', 0);
+  d.setUint32(4, wav.length - 8, true);
+  put('WAVE', 8);
+  wav.set(head.fmt, 12);
+  put('data', 12 + head.fmt.length);
+  d.setUint32(16 + head.fmt.length, body.length, true);
+  wav.set(body, 20 + head.fmt.length);
+  return { wav, offset: frame / head.rate, total };
 }
 
 export async function read(url: string, opts: LoadOptions, range?: [number, number], enough = Infinity): Promise<{ bytes: Uint8Array; status: number }> {
@@ -154,6 +202,10 @@ export async function loadTrack(track: Track, opts: LoadOptions = {}): Promise<L
     return { audio: await decode(b, format, WINDOW_SECONDS), offset: plan.offset, total: seconds, whole: false, approximate: true, format };
   }
 
+  if (format === 'wav' && bytes > BIG_WAV) {
+    const w = await wavWindow(url, bytes, opts);
+    if (w) return { audio: await decode(w.wav, format, WINDOW_SECONDS), offset: w.offset, total: w.total, whole: false, approximate: false, format };
+  }
   if (!plan && seconds > 1800) throw new SourceError('unplayable', 'This one is only published as a single very long file, too big to open here.');
   const b = (await read(url, opts)).bytes;
   const audio = await decode(b, format, seconds || 1800);

@@ -191,6 +191,9 @@ function isolated(level: { times: number[]; vals: number[] }, floorDb: number, t
     const hop = level.times[1] ?? 0.01;
     let peak = -180;
     for (let k = Math.floor(a / hop); k < b / hop && k < level.vals.length; k++) peak = Math.max(peak, linToDb(level.vals[k]!));
+    // a speck in the last of a note dying away is clear of the silence, but nobody would call it a hit.
+    // something short is mostly one sound, so there it has to be nearly as loud as the loudest
+    if (peak < top - (total < 30 ? 10 : 30)) return;
     const over = peak - floorDb;
     const room = clamp(Math.min(before, after) / 1.2);
     out.push({

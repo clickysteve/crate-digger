@@ -35,7 +35,7 @@ export function digView(filterBar: HTMLElement, act: DigActions) {
   const threadText = h('span', {});
   const thread = h('p', { class: 'thread', hidden: true }, threadText, h('button', { onclick: () => act.unfollow() }, 'Dig anywhere'));
   const askLink = async (): Promise<void> => {
-    const text = await ask({ title: 'Open a link', text: 'Paste the address of a recording at the Internet Archive, Wikimedia Commons, Freesound, NASA or BBC Sound Effects.', ok: 'Open', value: '', hint: 'https://archive.org/details/…', max: 2000 });
+    const text = await ask({ title: 'Open a link', text: 'Paste the address of a recording at the Internet Archive, Wikimedia Commons, Freesound, Zenodo, NASA or BBC Sound Effects.', ok: 'Open', value: '', hint: 'https://archive.org/details/…', max: 2000 });
     if (text?.trim()) act.openLink(text);
   };
   const own = h('div', { class: 'open-own' }, h('h3', {}, 'Open'), h('button', { onclick: () => void askLink(), title: 'A recording from any of the archives, by its web address (O)' }, 'A link'), h('button', { onclick: () => act.pickFile(), title: 'You can also drop a file anywhere on the page. It is not uploaded.' }, 'A file'));

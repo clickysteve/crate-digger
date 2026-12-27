@@ -232,7 +232,42 @@ test('year and heard filters are put to the archive', async ({ page }) => {
   await expect(page.locator('#toast')).toContainText(/found nothing/);
 });
 
-test('more like this follows a thread, then lets go', async ({ page }) => {
+test('more like this listens, and puts what sounds nearest first', async ({ page }) => {
+  await archives(page, [{ id: 'one', title: 'Clicks one', licence: BY }, { id: 'two', title: 'Clicks two', licence: BY }, { id: 'hum', title: 'A hum', licence: BY, tone: true }, { id: 'locked', title: 'Not to be used', tone: true }]);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  const on = (await title(page).textContent())!;
+  await page.getByRole('button', { name: 'More like this' }).click();
+  const panel = page.locator('.kindred');
+  await expect(panel.getByRole('status')).toContainText(/came closest|none came close/, { timeout: 60_000 });
+  const found = await panel.locator('.row-text b').allTextContents();
+  expect(found.length).toBeGreaterThan(0);
+  expect(found).not.toContain(on);
+  expect(found).not.toContain('Not to be used');
+  await expect(panel.locator('.why').first()).toContainText(/close/i);
+  // trying one keeps the list
+  await panel.locator('.row-main').first().click();
+  await expect(title(page)).toHaveText(found[0]!);
+  await ready(page);
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.row-record.on')).toHaveCount(1);
+  await page.keyboard.press('m');
+  await expect(panel).toBeHidden();
+});
+
+test('the attribution can be copied', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  await page.getByRole('button', { name: 'Copy attribution' }).click();
+  await expect(page.locator('#toast')).toContainText('Attribution copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain((await title(page).textContent())!);
+});
+
+test('more like this can follow a tag instead, then lets go', async ({ page }) => {
   await archives(page, [...['one', 'two', 'three'].map((id) => ({ id, title: `Record ${id}`, licence: BY, creator: 'Same Hand' })), ...['x', 'y', 'z'].map((id) => ({ id, title: `Other ${id}`, licence: BY, creator: 'Other Hand' }))]);
   await page.goto('/');
   await dig(page).click();

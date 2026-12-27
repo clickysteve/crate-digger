@@ -8,6 +8,7 @@ export class Deck {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private node: AudioBufferSourceNode | null = null;
+  private lift: GainNode | null = null;
   private startedAt = 0;
   private from = 0;
   private length = 0;
@@ -36,8 +37,9 @@ export class Deck {
     this.level = v;
   }
   private level = 1;
+  private after: AudioNode | null = null;
 
-  async play(audio: AudioData, what: 'recording' | 'cut', opts: { from?: number; loop?: boolean } = {}): Promise<void> {
+  async play(audio: AudioData, what: 'recording' | 'cut', opts: { from?: number; loop?: boolean; boost?: number } = {}): Promise<void> {
     await this.wake();
     this.halt();
     const ctx = this.ctx!;
@@ -45,7 +47,15 @@ export class Deck {
     const node = ctx.createBufferSource();
     node.buffer = toAudioBuffer(audio);
     node.loop = !!opts.loop;
-    node.connect(this.gain!);
+    if (opts.boost === undefined) node.connect(this.gain!);
+    else {
+      this.lift = ctx.createGain();
+      this.lift.gain.value = opts.boost;
+      // what is louder than the cut would go over the top, so it is held at the top instead
+      const limit = new DynamicsCompressorNode(ctx, { threshold: -1, knee: 0, ratio: 20, attack: 0.001, release: 0.1 });
+      node.connect(this.lift).connect(limit).connect(this.gain!);
+      this.after = limit;
+    }
     this.from = opts.from ?? 0;
     this.length = node.buffer.duration;
     node.onended = () => {
@@ -62,6 +72,11 @@ export class Deck {
     this.onchange();
   }
 
+  /** Change the level of the recording while it plays. */
+  set boost(v: number) {
+    if (this.ctx) this.lift?.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
   /** Seconds into the audio being played. */
   position(): number {
     if (!this.ctx || !this.playing) return 0;
@@ -76,6 +91,9 @@ export class Deck {
       n.onended = null;
       n.stop();
       n.disconnect();
+      this.lift?.disconnect();
+      this.after?.disconnect();
+      this.lift = this.after = null;
     }
   }
 
