@@ -1,21 +1,23 @@
 /**
  * The left-hand side: the picture printed edge to edge, a smoked record over it with the recording
- * wound round, and the cut pulled out as a slice. Click the grooves to drop the needle, drag along
- * them to cut, click the slice to hear it, click the label to see the whole picture.
+ * wound round, and the cut marked where it lies. Click the grooves to drop the needle, drag along
+ * them to cut, click inside the cut to hear it from there, click the label to see the whole picture.
  */
 import type { Station } from '../app/station.ts';
 import type { Picture } from '../app/artwork.ts';
 import { peaks } from '../audio/analyse.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
 import { h } from './dom.ts';
-import { FACING, wind, type Wind } from './wind.ts';
+import { wind, type Wind } from './wind.ts';
 
 const TAU = Math.PI * 2;
 const CREAM = '#f3ecdc';
 const BLACK = '#14130f';
 /** the stem inks again, light enough for a dark record */
 const ON_BLACK: Record<Stem, string> = { drums: '#ff8f62', bass: '#74c8ea', vocals: '#f295c5', other: '#86d99f' };
-const FINE = 6000;
+/** the least a cut is drawn and can be clicked, in radians either side of its middle */
+const THIN = 0.006;
+const REACH = 0.04;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const ease = (x: number): number => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
 
@@ -37,14 +39,9 @@ export class RecordView {
   private pic: Picture | null = null;
   private print: { key: string; canvas: OffscreenCanvas } | null = null;
   private frame = 0;
-  /** when the record began to slide out of the sleeve, and the slice out of the record */
+  /** when the record began to slide out of the sleeve */
   private slid = 0;
-  private cutAt = 0;
-  private cutKey = '';
-  /** while a cut is being drawn the winding holds still under the pointer */
-  private held: Wind | null = null;
-  private over: { key: object; data: Float32Array[] } | null = null;
-  private bars: { key: string; of: object; rows: { inside: Float32Array; before: Float32Array; after: Float32Array }[] } | null = null;
+  private bars: { n: number; of: object; rows: Float32Array[] } | null = null;
 
   constructor(private st: Station, private act: { look(): void }) {
     this.el = h('div', { class: 'record', role: 'img', 'aria-label': 'The record. Drag along the grooves to cut, or use the straight waveform with the keyboard.' }, this.canvas);
@@ -63,7 +60,7 @@ export class RecordView {
 
   /** a different recording is on: let it slide out again */
   landed(): void {
-    this.slid = this.cutAt = performance.now();
+    this.slid = performance.now();
     this.draw();
   }
 
@@ -71,7 +68,7 @@ export class RecordView {
     cancelAnimationFrame(this.frame);
     const now = performance.now();
     this.paint(now);
-    const moving = !still.matches && this.st.loaded && (now - this.slid < 700 || now - this.cutAt < 300);
+    const moving = !still.matches && this.st.loaded && now - this.slid < 700;
     if (this.st.deck.playing || moving) this.frame = requestAnimationFrame(() => this.draw());
   }
 
@@ -82,15 +79,14 @@ export class RecordView {
   }
 
   private wound(): Wind {
-    const { st } = this;
-    return this.held ?? wind(st.loaded?.audio.duration ?? 1, st.cut.start, st.cut.end);
+    return wind(this.st.loaded?.audio.duration ?? 1);
   }
 
-  private pull(w: Wind, s: Shape): number {
-    if (this.held) return 0;
-    const open = still.matches ? 1 : ease((performance.now() - this.cutAt) / 300);
-    // most of a record cannot be pulled out of itself
-    return s.R * 0.1 * open * Math.max(0, Math.min(1, (3.6 - (w.to - w.from)) / 1.2));
+  /** The cut's place on the record, never thinner than `least` either side of its middle. */
+  private slice(w: Wind, least: number): [number, number] {
+    const [a, b] = [w.angleAt(this.st.cut.start), w.angleAt(this.st.cut.end)];
+    const mid = (a + b) / 2;
+    return [Math.min(a, mid - least), Math.max(b, mid + least)];
   }
 
   private where(e: { clientX: number; clientY: number }): { on: 'label' | 'slice' | 'groove' | 'out'; t: number } {
@@ -99,13 +95,13 @@ export class RecordView {
     const s = this.shape();
     const w = this.wound();
     const [x, y] = [e.clientX - b.left - s.x, e.clientY - b.top - s.y];
-    const p = this.pull(w, s);
-    const [sx, sy] = [x - Math.cos(FACING) * p, y - Math.sin(FACING) * p];
-    const inSlice = (a: number): boolean => ((((a - w.from) % TAU) + TAU) % TAU) <= w.to - w.from;
-    if (Math.hypot(x, y) < s.label) return { on: 'label', t: 0 };
-    const sr = Math.hypot(sx, sy);
-    if (!this.held && sr > s.label && sr < s.R && inSlice(Math.atan2(sy, sx))) return { on: 'slice', t: w.timeAt(Math.atan2(sy, sx)) };
-    return { on: Math.hypot(x, y) < s.R ? 'groove' : 'out', t: w.timeAt(Math.atan2(y, x)) };
+    const r = Math.hypot(x, y);
+    if (r < s.label) return { on: 'label', t: 0 };
+    const angle = Math.atan2(y, x);
+    const t = w.timeAt(angle);
+    if (r >= s.R) return { on: 'out', t };
+    const [from, to] = this.slice(w, REACH);
+    return { on: (((angle - from) % TAU) + TAU) % TAU <= to - from ? 'slice' : 'groove', t };
   }
 
   private down(e: PointerEvent): void {
@@ -114,14 +110,12 @@ export class RecordView {
     if (at.on === 'label') return this.act.look();
     if (at.on === 'out') return;
     const { st } = this;
-    const from = this.wound();
     const [x0, y0] = [e.clientX, e.clientY];
     this.canvas.setPointerCapture(e.pointerId);
     let moved = false;
     const move = (m: PointerEvent): void => {
       if (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
       moved = true;
-      this.held = from;
       const { t } = this.where(m);
       st.setCut({ start: Math.min(at.t, t), end: Math.max(at.t, t) });
     };
@@ -129,13 +123,9 @@ export class RecordView {
       this.canvas.removeEventListener('pointermove', move);
       this.canvas.removeEventListener('pointerup', up);
       this.canvas.removeEventListener('pointercancel', up);
-      this.held = null;
-      if (moved) {
-        this.cutAt = performance.now();
-        st.setCut({}, true);
-      } else if (at.on === 'groove') void st.playFrom(at.t);
-      else if (st.deck.playing?.what === 'cut') st.stop();
-      else void st.playCut();
+      if (moved) st.settleCut();
+      else if (at.on === 'groove') void st.playFrom(at.t);
+      else void st.playCut(Math.max(st.cut.start, Math.min(st.cut.end, at.t)));
     };
     this.canvas.addEventListener('pointermove', move);
     this.canvas.addEventListener('pointerup', up);
@@ -182,37 +172,19 @@ export class RecordView {
     return c;
   }
 
-  /** Loudness round the grooves: exact inside the cut, from a fixed overview outside it. */
-  private loudness(w: Wind, s: Shape): { inside: Float32Array; before: Float32Array; after: Float32Array }[] {
+  /** Loudness round the grooves, a row for each stem. It does not depend on the cut. */
+  private loudness(w: Wind, s: Shape): Float32Array[] {
     const { st } = this;
-    const { duration } = st.loaded!.audio;
+    const { duration, sampleRate } = st.loaded!.audio;
     const of: object = st.stems ?? st.mono;
-    const sources: { channels: Float32Array[]; sampleRate: number }[] = st.stems ? STEMS.map((x) => st.stems![x]) : [{ channels: [st.mono], sampleRate: st.loaded!.audio.sampleRate }];
-    const loud = (x: { channels: Float32Array[]; sampleRate: number }, a: number, b: number, n: number): Float32Array => {
-      const [l, r] = x.channels.map((c) => peaks(c, x.sampleRate, a, b, n));
-      return r ? l!.map((v, i) => Math.max(v, r[i]!)) : l!;
-    };
-    if (this.over?.key !== of) this.over = { key: of, data: sources.map((x) => loud(x, 0, duration, FINE)) };
-    const each = 5 / ((s.outer + s.inner) / 2);
-    const key = `${w.from}|${w.to}|${w.timeAt(w.from)}|${w.timeAt(w.to)}|${s.R}`;
-    if (this.bars?.key !== key || this.bars.of !== of) {
-      const [ta, tb] = [w.timeAt(w.from), w.timeAt(w.to)];
-      const outside = (d: Float32Array, a: number, b: number, sweep: number): Float32Array =>
-        Float32Array.from({ length: Math.max(0, Math.floor(sweep / each)) }, (_, i, n = Math.max(1, Math.floor(sweep / each))) => {
-          const [p, q] = [((a + ((b - a) * i) / n) / duration) * FINE, ((a + ((b - a) * (i + 1)) / n) / duration) * FINE];
-          let m = 0;
-          for (let j = Math.floor(p); j < Math.max(Math.floor(p) + 1, q) && j < FINE; j++) if (d[j]! > m) m = d[j]!;
-          return m;
-        });
-      this.bars = {
-        key,
-        of,
-        rows: sources.map((x, i) => ({
-          inside: loud(x, ta, tb, Math.max(4, Math.floor((w.to - w.from) / each))),
-          before: outside(this.over!.data[i]!, 0, ta, w.from - w.angleAt(0)),
-          after: outside(this.over!.data[i]!, tb, duration, w.angleAt(duration) - w.to),
-        })),
-      };
+    const n = Math.max(4, Math.floor(((w.to - w.from) * (s.outer + s.inner)) / 2 / 5));
+    if (this.bars?.n !== n || this.bars.of !== of) {
+      const sources: { channels: Float32Array[]; sampleRate: number }[] = st.stems ? STEMS.map((x) => st.stems![x]) : [{ channels: [st.mono], sampleRate }];
+      const rows = sources.map((x) => {
+        const [l, r] = x.channels.map((c) => peaks(c, x.sampleRate, 0, duration, n));
+        return r ? l!.map((v, i) => Math.max(v, r[i]!)) : l!;
+      });
+      this.bars = { n, of, rows };
     }
     return this.bars.rows;
   }
@@ -237,82 +209,66 @@ export class RecordView {
     const out = still.matches ? 1 : ease((now - this.slid) / 700);
     g.translate(s.x - (1 - out) * (s.x + s.R), s.y);
     const w = this.wound();
-    const pull = this.pull(w, s);
-    const sliced = !this.held && w.to - w.from < TAU - 0.07;
     const accent = this.pic.palette.accent;
 
-    // the record, with the slice missing, dark enough to read white on whatever the picture is
+    // the record, dark enough to read white on whatever the picture is
     const sector = (r1: number, r0: number, a: number, b: number): void => {
       g.beginPath();
       g.arc(0, 0, r1, a, b);
       g.arc(0, 0, r0, b, a, true);
       g.closePath();
     };
-    if (sliced) sector(s.R, s.label, w.to, w.from + TAU);
-    else {
-      g.beginPath();
-      g.arc(0, 0, s.R, 0, TAU);
-      g.arc(0, 0, s.label, TAU, 0, true);
-    }
+    g.beginPath();
+    g.arc(0, 0, s.R, 0, TAU);
+    g.arc(0, 0, s.label, TAU, 0, true);
     g.fillStyle = 'rgba(16,15,12,.86)';
     g.fill();
     g.strokeStyle = 'rgba(243,236,220,.09)';
     g.lineWidth = 1;
     for (let r = s.inner; r <= s.R - 3; r += s.R / 28) {
       g.beginPath();
-      g.arc(0, 0, r, sliced ? w.to : 0, sliced ? w.from + TAU : TAU);
+      g.arc(0, 0, r, 0, TAU);
       g.stroke();
     }
 
+    // the cut, marked where it lies
+    sector(s.R, s.label, ...this.slice(w, THIN));
+    g.fillStyle = accent;
+    g.fill();
+    // an edge of paper, so it shows on a picture of the same colour
+    g.strokeStyle = CREAM;
+    g.lineWidth = 2;
+    g.stroke();
+
     const rows = this.loudness(w, s);
     let top = 0.05;
-    for (const d of this.over!.data) for (const v of d) if (v > top) top = v;
+    for (const d of rows) for (const v of d) if (v > top) top = v;
     const depth = (s.outer - s.inner) / rows.length;
     const bar = Math.max(1.6, ((s.outer + s.inner) / 2) * 0.0055);
-    const ring = (data: Float32Array, i: number, a: number, b: number, colour: string, faint: boolean): void => {
+    const [ca, cb] = [w.angleAt(st.cut.start), w.angleAt(st.cut.end)];
+    const ring = (data: Float32Array, i: number, colour: string, faint: boolean, inCut: boolean): void => {
       const mid = s.outer - depth * (i + 0.5);
-      const step = (b - a) / data.length;
+      const step = (w.to - w.from) / data.length;
       g.strokeStyle = colour;
       g.globalAlpha = faint ? 0.28 : 1;
       g.lineWidth = bar;
       g.beginPath();
       for (let k = 0; k < data.length; k++) {
+        const a = w.from + step * (k + 0.5);
+        if (a >= ca && a <= cb !== inCut) continue;
         const v = Math.max(0.8, (data[k]! / top) * (depth / 2) * 0.94);
-        const [x, y] = [Math.cos(a + step * (k + 0.5)), Math.sin(a + step * (k + 0.5))];
+        const [x, y] = [Math.cos(a), Math.sin(a)];
         g.moveTo(x * (mid - v), y * (mid - v));
         g.lineTo(x * (mid + v), y * (mid + v));
       }
       g.stroke();
       g.globalAlpha = 1;
     };
-    const { duration } = st.loaded.audio;
     rows.forEach((r, i) => {
-      const colour = st.stems ? ON_BLACK[STEMS[i]!] : CREAM;
       const faint = !!st.stems && !st.laneOn(STEMS[i]!);
-      ring(r.before, i, w.angleAt(0), w.from, colour, faint);
-      ring(r.after, i, w.to, w.angleAt(duration), colour, faint);
-      if (!sliced) ring(r.inside, i, w.from, w.to, colour, faint);
+      ring(r, i, st.stems ? ON_BLACK[STEMS[i]!] : CREAM, faint, false);
+      ring(r, i, CREAM, faint, true);
     });
-
-    if (sliced) {
-      g.save();
-      g.translate(Math.cos(FACING) * pull, Math.sin(FACING) * pull);
-      sector(s.R, s.label + 3, w.from, w.to);
-      g.fillStyle = accent;
-      g.fill();
-      // an edge of paper, so the slice shows on a picture of the same colour
-      g.strokeStyle = CREAM;
-      g.lineWidth = 2.5;
-      g.stroke();
-      rows.forEach((r, i) => ring(r.inside, i, w.from + 0.015, w.to - 0.015, CREAM, !!st.stems && !st.laneOn(STEMS[i]!)));
-      g.restore();
-    } else if (this.held) {
-      sector(s.R, s.label, w.angleAt(st.cut.start), Math.max(w.angleAt(st.cut.start) + 0.004, w.angleAt(st.cut.end)));
-      g.fillStyle = accent;
-      g.globalAlpha = 0.72;
-      g.fill();
-      g.globalAlpha = 1;
-    }
 
     // the label: the whole picture again, small and sharp
     g.save();
@@ -338,26 +294,17 @@ export class RecordView {
     g.stroke();
 
     const t = st.heardAt();
-    if (t !== null && !this.held) {
+    if (t !== null) {
       const a = w.angleAt(t);
-      const inside = sliced && t >= w.timeAt(w.from + 1e-6) && t <= st.cut.end;
-      const [ox, oy] = inside ? [Math.cos(FACING) * pull, Math.sin(FACING) * pull] : [0, 0];
       const [x, y] = [Math.cos(a), Math.sin(a)];
       for (const [colour, width] of [[BLACK, 6], ['#fff', 2.5]] as const) {
         g.strokeStyle = colour;
         g.lineWidth = width;
         g.beginPath();
-        g.moveTo(ox + x * (s.label + 6), oy + y * (s.label + 6));
-        g.lineTo(ox + x * (s.R + 5), oy + y * (s.R + 5));
+        g.moveTo(x * (s.label + 6), y * (s.label + 6));
+        g.lineTo(x * (s.R + 5), y * (s.R + 5));
         g.stroke();
       }
     }
-  }
-
-  /** the cut changed: if it is a new one, pull the slice out again */
-  recut(): void {
-    const k = `${this.st.passageOfCut()?.start ?? ''}`;
-    if (k && k !== this.cutKey) this.cutAt = performance.now();
-    this.cutKey = k;
   }
 }

@@ -3,7 +3,7 @@ import { WorkerTransformRunner, type AudioData } from '@slopfactory/core/dsp';
 import transformWorkerUrl from '@slopfactory/core/transform-worker.js?url';
 import type { Analysis, Passage } from '../audio/analyse.ts';
 import { analyseInBackground } from '../audio/analyser.ts';
-import { defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
+import { cutLength, defaultCut, renderCut, repairCut, type CutSettings } from '../audio/fragment.ts';
 import { loadTrack, WHOLE_SECONDS, type Loaded } from '../audio/loader.ts';
 import { Deck } from '../audio/player.ts';
 import { sounds } from '../model/filters.ts';
@@ -146,8 +146,8 @@ export class Station {
       this.cut = repairCut(this.cut, d);
       this.busy = false;
       this.onchange('record');
-      // start on the interesting part, then let the record run
-      if (o.play) await (o.cut ? this.playCut() : this.playFrom(this.cut.start));
+      // start on the interesting part, and stay in it
+      if (o.play) await this.playCut();
       return true;
     } catch (e) {
       if (this.abort !== mine) return false;
@@ -295,12 +295,27 @@ export class Station {
     return renderCut(only && this.stems ? this.stems[only] : this.source, this.cut, (a, t) => transformer.run(a, t));
   }
 
-  async playCut(): Promise<void> {
+  /** Finish drawing a cut by hand. If the recording was running, the cut takes over from it. */
+  settleCut(): void {
+    this.setCut({}, true);
+    if (this.deck.playing?.what === 'recording') void this.playCut();
+  }
+
+  /** Play the cut, from its beginning or from a time in the recording that falls inside it. */
+  async playCut(at?: number): Promise<void> {
     if (!this.loaded) return;
+    // this play already has the latest settings, so a restart still waiting would only stutter
+    if (this.redo) clearTimeout(this.redo);
+    this.redo = null;
     const mine = ++this.take;
     await this.deck.wake();
     const audio = await this.render();
-    if (mine === this.take) await this.deck.play(audio, 'cut', { loop: this.loop });
+    if (mine !== this.take) return;
+    const { cut } = this;
+    const through = at === undefined ? 0 : cut.reverse ? cut.end - at : at - cut.start;
+    // the way back from heardAt
+    const from = Math.max(0, Math.min(cutLength(cut) - 0.01, through / (cut.pitchMode === 'tape' ? 2 ** (cut.pitch / 12) : 1)));
+    await this.deck.play(audio, 'cut', { loop: this.loop, from });
   }
 
   async playFrom(t: number): Promise<void> {

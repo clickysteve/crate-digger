@@ -1,4 +1,4 @@
-/** The waveform: drag to select, drag an edge to adjust, click to drop the needle, scroll to zoom. */
+/** The waveform: drag to select, drag an edge to adjust, click to drop the needle (inside the cut, it stays in the cut), scroll to zoom. */
 import { peaks, type PassageKind } from '../audio/analyse.ts';
 import type { Station } from '../app/station.ts';
 import { STEMS, type Stem } from '../stems/stems.ts';
@@ -127,8 +127,11 @@ export class Waveform {
       this.canvas.removeEventListener('pointermove', move);
       this.canvas.removeEventListener('pointerup', up);
       this.canvas.removeEventListener('pointercancel', up);
-      if (moved) this.st.setCut({}, true);
-      else if (!edge) void this.st.playFrom(t0);
+      const { start, end } = this.st.cut;
+      if (moved) this.st.settleCut();
+      else if (edge) return;
+      else if (t0 > start && t0 < end) void this.st.playCut(t0);
+      else void this.st.playFrom(t0);
     };
     this.canvas.addEventListener('pointermove', move);
     this.canvas.addEventListener('pointerup', up);

@@ -289,3 +289,63 @@ test('kept cuts can be played as pads', async ({ page }) => {
   await expect(dig(page)).not.toHaveClass(/busy/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
 });
+
+test('whatever starts a selected section, it loops or stops at its end', async ({ page }) => {
+  await page.addInitScript(() => {
+    const starts: { loop: boolean; length: number; from: number }[] = [];
+    Object.assign(window, { starts });
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...a) {
+      starts.push({ loop: this.loop, length: this.buffer!.duration, from: a[1] ?? 0 });
+      return start.apply(this, a);
+    };
+  });
+  const starts = () => page.evaluate(() => (window as unknown as { starts: { loop: boolean; length: number; from: number }[] }).starts);
+  const last = async () => (await starts()).at(-1)!;
+  await archives(page, SIX);
+  await page.goto('/');
+  await dig(page).click();
+  await ready(page);
+  const cut = page.getByRole('button', { name: '▶ Cut' });
+  const recording = page.getByRole('button', { name: '▶ Recording' });
+
+  // straight after a dig
+  await expect(recording).toBeVisible();
+  await expect(cut).toHaveCount(0);
+  expect(await last()).toMatchObject({ loop: true });
+  expect((await last()).length).toBeLessThan(7);
+
+  // a passage starts once, not again a moment later
+  const n = (await starts()).length;
+  await page.locator('.chip').last().click();
+  await page.waitForTimeout(400);
+  expect((await starts()).length).toBe(n + 1);
+
+  // a click inside the selection starts there, and stays inside it
+  const wave = page.locator('.wave canvas');
+  await wave.scrollIntoViewIfNeeded();
+  const box = (await wave.boundingBox())!;
+  const x = (f: number) => box.x + box.width * f;
+  const y = box.y + box.height * 0.6;
+  await recording.click();
+  await expect(cut).toBeVisible();
+  await page.mouse.click(x(0.5), y);
+  await expect(cut).toHaveCount(0);
+  expect(await last()).toMatchObject({ loop: true });
+  expect((await last()).from).toBeGreaterThan(0.05);
+
+  // a section drawn while the recording runs takes over from it
+  await recording.click();
+  await expect(cut).toBeVisible();
+  await page.mouse.move(x(0.4), y);
+  await page.mouse.down();
+  await page.mouse.move(x(0.6), y, { steps: 5 });
+  await page.mouse.up();
+  await expect(cut).toHaveCount(0);
+  expect(await last()).toMatchObject({ loop: true, from: 0 });
+
+  // with Loop off it plays through once and stops
+  await page.locator('.flags').getByRole('button', { name: 'Loop', exact: true }).click();
+  await expect.poll(async () => (await last()).loop).toBe(false);
+  await expect(cut).toBeVisible({ timeout: 8000 });
+});

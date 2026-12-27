@@ -26,13 +26,16 @@ describe('inks from a picture', () => {
 
 describe('winding', () => {
   it('goes there and back', () => {
-    for (const [a, b] of [[0, 3], [40, 41], [176, 180], [10, 170]] as const) {
-      const w = wind(180, a, b);
-      for (let t = 0.5; t < 180; t += 7.3) expect(w.timeAt(w.angleAt(t))).toBeCloseTo(t, 4);
+    for (const total of [0.5, 8, 180]) {
+      const w = wind(total);
+      for (let k = 0.01; k < 1; k += 0.07) expect(w.timeAt(w.angleAt(k * total))).toBeCloseTo(k * total, 4);
     }
   });
-  it('keeps a short cut wide enough to hold', () => expect(wind(180, 50, 50.1).to - wind(180, 50, 50.1).from).toBeGreaterThan(0.6));
-  it('copes with a cut of everything', () => expect(wind(8, 0, 8).timeAt(wind(8, 0, 8).angleAt(4))).toBeCloseTo(4));
+  it('starts at the top and runs clockwise', () => {
+    const w = wind(180);
+    expect(w.angleAt(0)).toBeCloseTo(-Math.PI / 2, 1);
+    expect(w.angleAt(90)).toBeCloseTo(Math.PI / 2, 1);
+  });
 });
 
 describe('choosing a picture', () => {

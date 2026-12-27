@@ -4,12 +4,12 @@
 
 Press **Dig**. A recording comes up from somewhere in the Internet Archive, Wikimedia Commons,
 Freesound, NASA or the BBC: a 1904 wax cylinder, a shortwave log, a hydro plant shutting down. The needle
-drops on the part that sounds most interesting. Keep it, cut a piece out of it, or dig again.
+drops on the part that sounds most interesting, and loops it. Keep it, cut a piece out of it, or dig again.
 
 ![An Edison cylinder on the deck, over the archive's spectrogram of it](docs/screenshot.png)
 
-The left half is the record's own picture with the recording wound round it, and your cut pulled out
-as a slice. The right half is the back of the sleeve, printed in a colour taken from that picture.
+The left half is the record's own picture with the recording wound round it, and your cut marked
+where it lies. The right half is the back of the sleeve, printed in a colour taken from that picture.
 
 ## The workflow
 
@@ -20,9 +20,9 @@ as a slice. The right half is the back of the sleeve, printed in a colour taken 
 | **Filters** | Source, length, year, rights, and *Heard 50 times or fewer*. *Listen for* a beat (in a range of tempos), single hits or held textures: records are fetched and listened to until one has it, so this kind of dig takes longer. |
 | **More like this** | Threads from the record on the deck: recorded nearby, by the same hand, on the same subject, from the same year. Pick one and the next dozen digs follow it. |
 | **Search** | Every archive at once, each reporting for itself. *Throw a dart* picks a word for you. |
-| **The record** | Click the grooves to drop the needle, drag along them to cut, click the slice to hear it, click the label to see the whole picture. The slice is always wide enough to read, so time inside it is stretched. |
+| **The record** | Click the grooves to drop the needle, drag along them to cut, click inside the cut to hear it from there, click the label to see the whole picture. |
 | **The good bits** | Up to a dozen passages found for you: rhythms (with a BPM), isolated hits, held textures, changes of character. |
-| **Cut** | Drag on the record or the straight waveform, then trim, fade, normalise, reverse, and pitch by tape speed or with the length kept. Playback is what the export will be. |
+| **Cut** | Drag on the record or the straight waveform, then trim, fade, normalise, reverse, and pitch by tape speed or with the length kept. Click inside the cut to hear it from there, or outside it to run the recording on. Playback is what the export will be. |
 | **Split stems** | Takes the recording apart into drums, bass, vocals and the rest: four waveforms, one cut across them. Switch lanes off, solo one, or save any of them alone. Passages are found again in whatever is left on. |
 | **Download WAV** | 16-bit, named with BPM and source, with the credit, licence and origin written into the file's own tags. |
 | **Pads** | The cuts in the open crate on a sampler's grid, sixteen to a bank, one-shot or looped. Play them from the keyboard, or by touch. |

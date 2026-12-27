@@ -455,7 +455,6 @@ lib.onchange = () => {
 station.onchange = (what) => {
   if (what !== 'progress') record.draw();
   deck.update(what);
-  if (what === 'cut' || what === 'record') record.recut();
   if (what === 'record') {
     onDeck.textContent = station.record ? `On the deck: ${station.record.title}` : '';
     if (station.loaded) record.landed();
